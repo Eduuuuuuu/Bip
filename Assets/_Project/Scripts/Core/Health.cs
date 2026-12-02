@@ -9,8 +9,8 @@ public class Health : MonoBehaviour
 
     public int Current { get; private set; }
 
-    public UnityEvent<int, int> OnChanged;
-    public UnityEvent OnDeath;
+    public UnityEvent<int, int> OnChanged = new UnityEvent<int, int>();
+    public UnityEvent OnDeath = new UnityEvent();
 
     bool isDead;
 

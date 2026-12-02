@@ -16,6 +16,7 @@ public class PlayerMovement : MonoBehaviour
     const float AnimationDampTime = 0.1f;
 
     CharacterController controller;
+    PlayerCameraFollow cameraFollow;
     InputAction moveAction;
     InputAction jumpAction;
     float verticalVelocity;
@@ -31,6 +32,7 @@ public class PlayerMovement : MonoBehaviour
         }
 
         cam = cam != null ? cam : Camera.main;
+        cameraFollow = cam != null ? cam.GetComponent<PlayerCameraFollow>() : null;
         animator = animator != null ? animator : GetComponentInChildren<Animator>();
 
         InputActionAsset actions = InputSystem.actions;
@@ -61,7 +63,13 @@ public class PlayerMovement : MonoBehaviour
         if (direction.sqrMagnitude > 1f)
             direction.Normalize();
 
-        if (direction.sqrMagnitude > 0.001f)
+        if (cameraFollow != null && cameraFollow.AimLocked)
+        {
+            Quaternion aimRotation = Quaternion.Euler(0f, cameraFollow.AimYaw, 0f);
+            transform.rotation = Quaternion.RotateTowards(
+                transform.rotation, aimRotation, TurnSpeed * Time.deltaTime);
+        }
+        else if (direction.sqrMagnitude > 0.001f)
         {
             Quaternion targetRotation = Quaternion.LookRotation(direction, Vector3.up);
             transform.rotation = Quaternion.RotateTowards(

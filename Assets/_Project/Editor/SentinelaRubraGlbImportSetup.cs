@@ -157,6 +157,10 @@ public static class SentinelaRubraGlbImportSetup
         if (health == null)
             health = Undo.AddComponent<Health>(enemy);
 
+        EnemyDeath enemyDeath = enemy.GetComponent<EnemyDeath>();
+        if (enemyDeath == null)
+            enemyDeath = Undo.AddComponent<EnemyDeath>(enemy);
+
         CapsuleCollider collider = enemy.GetComponent<CapsuleCollider>();
         if (collider == null)
             collider = Undo.AddComponent<CapsuleCollider>(enemy);
@@ -187,6 +191,7 @@ public static class SentinelaRubraGlbImportSetup
         }
 
         EditorUtility.SetDirty(health);
+        EditorUtility.SetDirty(enemyDeath);
         EditorUtility.SetDirty(collider);
         ConfigurarBarraDeVida(enemy, health, collider, scene);
     }
@@ -245,7 +250,7 @@ public static class SentinelaRubraGlbImportSetup
         Undo.RecordObject(sliderRect, "Ajustar tamanho da barra de vida da Sentinela");
         sliderRect.anchorMin = new Vector2(0.5f, 0.5f);
         sliderRect.anchorMax = new Vector2(0.5f, 0.5f);
-        sliderRect.sizeDelta = new Vector2(100f, 12f);
+        sliderRect.sizeDelta = new Vector2(120f, 14f);
         sliderRect.pivot = new Vector2(0.5f, 0.5f);
         sliderRect.anchoredPosition = Vector2.zero;
         sliderRect.offsetMin = Vector2.zero;
@@ -289,15 +294,27 @@ public static class SentinelaRubraGlbImportSetup
         HealthBar healthBar = sliderRect.GetComponent<HealthBar>();
         if (healthBar == null)
             healthBar = Undo.AddComponent<HealthBar>(sliderRect.gameObject);
+
+        CanvasGroup visibilityGroup = sliderRect.GetComponent<CanvasGroup>();
+        if (visibilityGroup == null)
+            visibilityGroup = Undo.AddComponent<CanvasGroup>(sliderRect.gameObject);
+
         Undo.RecordObject(healthBar, "Ligar barra de vida da Sentinela");
         healthBar.slider = slider;
         healthBar.faceCamera = false;
         healthBar.followTarget = enemy.transform;
         healthBar.followRoot = sliderRect;
         healthBar.followOffset = followOffset;
+        healthBar.visibleDistance = 12f;
+        healthBar.visibilityGroup = visibilityGroup;
         healthBar.SetHealth(health);
+        Undo.RecordObject(visibilityGroup, "Configurar visibilidade da barra da Sentinela");
+        visibilityGroup.alpha = 1f;
+        visibilityGroup.interactable = false;
+        visibilityGroup.blocksRaycasts = false;
         EditorUtility.SetDirty(slider);
         EditorUtility.SetDirty(healthBar);
+        EditorUtility.SetDirty(visibilityGroup);
     }
 
     static RectTransform ObterOuCriarRectFilho(Transform parent, string childName)

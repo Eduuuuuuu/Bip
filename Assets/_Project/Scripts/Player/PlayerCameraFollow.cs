@@ -29,8 +29,12 @@ public class PlayerCameraFollow : MonoBehaviour
     Vector3 focusLocalPoint;
     float characterHeight;
     InputAction lookAction;
+    InputAction toggleAimAction;
     float yaw;
     float pitch;
+
+    public bool AimLocked { get; private set; }
+    public float AimYaw => yaw;
 
     void Awake()
     {
@@ -59,6 +63,12 @@ public class PlayerCameraFollow : MonoBehaviour
                 Debug.LogError("A ação Look precisa existir nas ações globais do Input System.", this);
             else
                 lookAction.Enable();
+
+            toggleAimAction = actions.FindAction("ToggleAim", false);
+            if (toggleAimAction == null)
+                Debug.LogError("A ação ToggleAim precisa existir nas ações globais do Input System.", this);
+            else
+                toggleAimAction.Enable();
         }
     }
 
@@ -70,10 +80,20 @@ public class PlayerCameraFollow : MonoBehaviour
     void OnDisable()
     {
         SetCursorLocked(false);
+        AimLocked = false;
     }
 
     void Update()
     {
+        if (toggleAimAction != null &&
+            toggleAimAction.WasPressedThisFrame() &&
+            QuestFlags.HasLightPulse)
+        {
+            AimLocked = !AimLocked;
+            if (AimLocked)
+                yaw = target.eulerAngles.y;
+        }
+
         if (Keyboard.current != null && Keyboard.current.escapeKey.wasPressedThisFrame)
             SetCursorLocked(false);
 

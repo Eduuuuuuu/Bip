@@ -13,16 +13,41 @@ public class HealthBar : MonoBehaviour
     public Transform followRoot;
     public Vector3 followOffset;
 
+    [Header("Distância de exibição")]
+    public Transform playerTarget;
+    public float visibleDistance = 12f;
+    public CanvasGroup visibilityGroup;
+
     Camera billboardCamera;
     Canvas followCanvas;
+    bool warnedMissingPlayer;
 
     void Awake()
     {
         if (slider == null)
             slider = GetComponentInChildren<Slider>(true);
 
+        if (followTarget != null)
+        {
+            if (visibilityGroup == null)
+                visibilityGroup = GetComponent<CanvasGroup>();
+            if (visibilityGroup == null)
+                visibilityGroup = gameObject.AddComponent<CanvasGroup>();
+
+            if (playerTarget == null)
+            {
+                GameObject playerObject = GameObject.FindGameObjectWithTag("Player");
+                if (playerObject != null)
+                    playerTarget = playerObject.transform;
+            }
+        }
+
         if (followRoot != null)
             followCanvas = followRoot.GetComponentInParent<Canvas>();
+        if (followTarget != null && followCanvas != null &&
+            followCanvas.renderMode == RenderMode.ScreenSpaceOverlay)
+            CorrigirGeometriaOverlay();
+
         if (faceCamera)
             billboardCamera = Camera.main;
     }
@@ -31,18 +56,33 @@ public class HealthBar : MonoBehaviour
     {
         if (followTarget != null)
         {
+            if (!followTarget.gameObject.activeInHierarchy)
+            {
+                if (visibilityGroup != null)
+                    visibilityGroup.alpha = 0f;
+                return;
+            }
+
+            AtualizarVisibilidade();
+
             Transform root = followRoot != null ? followRoot : transform;
             if (followCanvas == null && followRoot != null)
                 followCanvas = followRoot.GetComponentInParent<Canvas>();
 
             if (followCanvas != null && followCanvas.renderMode == RenderMode.ScreenSpaceOverlay)
             {
+                Vector3 worldAnchor = followTarget.position + followOffset;
+                Collider targetCollider = followTarget.GetComponent<Collider>();
+                if (targetCollider == null)
+                    targetCollider = followTarget.GetComponentInChildren<Collider>();
+                if (targetCollider != null)
+                    worldAnchor.y = targetCollider.bounds.max.y + 0.15f;
+
                 if (billboardCamera == null)
                     billboardCamera = Camera.main;
                 if (billboardCamera != null)
                 {
-                    Vector3 screenPosition = billboardCamera.WorldToScreenPoint(
-                        followTarget.position + followOffset);
+                    Vector3 screenPosition = billboardCamera.WorldToScreenPoint(worldAnchor);
                     RectTransform canvasRect = followCanvas.transform as RectTransform;
                     RectTransform followRect = root as RectTransform;
                     if (canvasRect != null && followRect != null)
@@ -65,6 +105,10 @@ public class HealthBar : MonoBehaviour
                 root.position = followTarget.position + followOffset;
             }
         }
+        else if (visibilityGroup != null)
+        {
+            visibilityGroup.alpha = 0f;
+        }
 
         if (!faceCamera)
             return;
@@ -77,6 +121,61 @@ public class HealthBar : MonoBehaviour
         Vector3 direction = billboardCamera.transform.position - transform.position;
         if (direction.sqrMagnitude > 0.001f)
             transform.rotation = Quaternion.LookRotation(direction, Vector3.up);
+    }
+
+    void AtualizarVisibilidade()
+    {
+        if (visibilityGroup == null)
+            return;
+
+        if (playerTarget == null)
+        {
+            GameObject playerObject = GameObject.FindGameObjectWithTag("Player");
+            if (playerObject != null)
+                playerTarget = playerObject.transform;
+        }
+
+        if (playerTarget == null)
+        {
+            visibilityGroup.alpha = 0f;
+            if (!warnedMissingPlayer)
+            {
+                Debug.LogError("HealthBar nao encontrou um objeto com a tag Player.", this);
+                warnedMissingPlayer = true;
+            }
+            return;
+        }
+
+        float distance = Mathf.Max(0f, visibleDistance);
+        bool inRange = (playerTarget.position - followTarget.position).sqrMagnitude <= distance * distance;
+        visibilityGroup.alpha = inRange ? 1f : 0f;
+        visibilityGroup.interactable = false;
+        visibilityGroup.blocksRaycasts = false;
+    }
+
+    void CorrigirGeometriaOverlay()
+    {
+        RectTransform canvasRect = followCanvas.transform as RectTransform;
+        if (canvasRect != null)
+        {
+            canvasRect.anchorMin = Vector2.zero;
+            canvasRect.anchorMax = Vector2.one;
+            canvasRect.sizeDelta = Vector2.zero;
+            canvasRect.offsetMin = Vector2.zero;
+            canvasRect.offsetMax = Vector2.zero;
+            canvasRect.localScale = Vector3.one;
+        }
+
+        RectTransform barRect = followRoot as RectTransform;
+        if (barRect == null)
+            return;
+
+        barRect.anchorMin = new Vector2(0.5f, 0.5f);
+        barRect.anchorMax = new Vector2(0.5f, 0.5f);
+        barRect.pivot = new Vector2(0.5f, 0.5f);
+        barRect.sizeDelta = new Vector2(120f, 14f);
+        barRect.localScale = Vector3.one;
+        barRect.localRotation = Quaternion.identity;
     }
 
     void OnEnable()
