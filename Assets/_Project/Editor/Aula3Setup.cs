@@ -11,6 +11,10 @@ public static class Aula3Setup
 {
     const string MenuPath = "Bip_project/Aula 3/Gerar NavMesh";
     const string RoutesMenuPath = "Bip_project/Aula 3/Criar Rotas e Sentinelas";
+    const string LinkGuardsMenuPath = "Bip_project/Aula 3/Ligar Sentinelas";
+    const string AddSentinelsMenuPath = "Bip_project/Aula 3/Adicionar Sentinelas C e D";
+    const string CreateSentinelPrefabMenuPath = "Bip_project/Aula 3/Criar Prefab e Mais Sentinelas";
+    const string SentinelPrefabPath = "Assets/_Project/Prefabs/Sentinela.prefab";
     const string NavMeshObjectName = "NavMesh";
     const string BoxPrefix = "Caixa_";
     const string EnemyTag = "Enemy";
@@ -150,6 +154,384 @@ public static class Aula3Setup
         Selection.objects = new UnityEngine.Object[] { sentinelA, sentinelB };
         Selection.activeGameObject = sentinelA;
         Debug.Log("Rotas criadas em Zona2_Patio e sentinelas configuradas com 60 de vida.", sentinelA);
+    }
+
+    [MenuItem(LinkGuardsMenuPath)]
+    static void LigarSentinelas()
+    {
+        Scene scene = SceneManager.GetActiveScene();
+        if (!scene.IsValid() || !scene.isLoaded)
+        {
+            Debug.LogError("Abra uma cena antes de ligar as sentinelas.");
+            return;
+        }
+
+        GameObject sentinelA = EncontrarNaCena(scene, "Sentinela_A");
+        GameObject sentinelB = EncontrarNaCena(scene, "Sentinela_B");
+        GameObject sentinelC = EncontrarNaCena(scene, "Sentinela_C");
+        GameObject sentinelD = EncontrarNaCena(scene, "Sentinela_D");
+        GameObject routeAObject = EncontrarNaCena(scene, "Route_A");
+        GameObject routeBObject = EncontrarNaCena(scene, "Route_B");
+        GameObject routeCObject = EncontrarNaCena(scene, "Route_C");
+        GameObject routeDObject = EncontrarNaCena(scene, "Route_D");
+        if (sentinelA == null || sentinelB == null || sentinelC == null || sentinelD == null ||
+            routeAObject == null || routeBObject == null || routeCObject == null || routeDObject == null)
+        {
+            Debug.LogError(
+                "Não foi possível ligar as sentinelas. A cena precisa conter Sentinela_A/B/C/D e Route_A/B/C/D.");
+            return;
+        }
+
+        Transform routeA = routeAObject.transform;
+        Transform routeB = routeBObject.transform;
+        Transform routeC = routeCObject.transform;
+        Transform routeD = routeDObject.transform;
+        if (routeA.childCount == 0 || routeB.childCount == 0 ||
+            routeC.childCount == 0 || routeD.childCount == 0)
+        {
+            Debug.LogError("Route_A, Route_B, Route_C e Route_D precisam ter waypoints antes de ligar as sentinelas.");
+            return;
+        }
+
+        int defaultLayer = LayerMask.NameToLayer("Default");
+        if (defaultLayer < 0)
+        {
+            Debug.LogError("A layer Default não existe no projeto.");
+            return;
+        }
+
+        int undoGroup = Undo.GetCurrentGroup();
+        Undo.SetCurrentGroupName("Ligar as quatro sentinelas às rotas");
+        ConfigurarGuardAI(sentinelA, routeA, defaultLayer);
+        ConfigurarGuardAI(sentinelB, routeB, defaultLayer);
+        ConfigurarGuardAI(sentinelC, routeC, defaultLayer);
+        ConfigurarGuardAI(sentinelD, routeD, defaultLayer);
+        Undo.CollapseUndoOperations(undoGroup);
+
+        EditorSceneManager.MarkSceneDirty(scene);
+        Debug.Log(
+            "GuardAI ligado: Sentinela_A/B/C/D às respectivas Route_A/B/C/D; obstacleMask usa somente Default.");
+    }
+
+    [MenuItem(AddSentinelsMenuPath)]
+    static void AdicionarSentinelasCD()
+    {
+        Scene scene = SceneManager.GetActiveScene();
+        if (!scene.IsValid() || !scene.isLoaded)
+        {
+            Debug.LogError("Abra uma cena antes de adicionar as sentinelas C e D.");
+            return;
+        }
+
+        GameObject sourceA = EncontrarNaCena(scene, "Sentinela_A");
+        GameObject sourceB = EncontrarNaCena(scene, "Sentinela_B");
+        if (sourceA == null || sourceB == null)
+        {
+            Debug.LogError(
+                "Sentinela_A e Sentinela_B precisam existir na cena aberta antes de duplicar as sentinelas C e D.");
+            return;
+        }
+
+        Transform patio = EncontrarPatio(scene);
+        if (patio == null)
+        {
+            Debug.LogError("Não foi encontrado um Zona2_Patio com Chao_Zona2 na cena.");
+            return;
+        }
+
+        int enemyLayer = LayerMask.NameToLayer(EnemyLayer);
+        int defaultLayer = LayerMask.NameToLayer("Default");
+        if (enemyLayer < 0 || defaultLayer < 0)
+        {
+            Debug.LogError("As layers Enemy e Default precisam existir no projeto.");
+            return;
+        }
+
+        int undoGroup = Undo.GetCurrentGroup();
+        Undo.SetCurrentGroupName("Adicionar Sentinela_C e Sentinela_D");
+        if (!GarantirTagEnemy())
+        {
+            Undo.CollapseUndoOperations(undoGroup);
+            return;
+        }
+
+        Transform routeC = CriarOuAjustarRota(scene, patio, "Route_C");
+        Transform routeD = CriarOuAjustarRota(scene, patio, "Route_D");
+        Transform firstWaypointC = CriarOuAjustarWaypoint(
+            routeC,
+            "WP_C1",
+            new Vector3(-22f, 0.05f, 9f));
+        CriarOuAjustarWaypoint(routeC, "WP_C2", new Vector3(-22f, 0.05f, 13f));
+        CriarOuAjustarWaypoint(routeC, "WP_C3", new Vector3(-2f, 0.05f, 13f));
+        CriarOuAjustarWaypoint(routeC, "WP_C4", new Vector3(-2f, 0.05f, 9f));
+
+        Transform firstWaypointD = CriarOuAjustarWaypoint(
+            routeD,
+            "WP_D1",
+            new Vector3(2f, 0.05f, 9f));
+        CriarOuAjustarWaypoint(routeD, "WP_D2", new Vector3(2f, 0.05f, 13f));
+        CriarOuAjustarWaypoint(routeD, "WP_D3", new Vector3(22f, 0.05f, 13f));
+        CriarOuAjustarWaypoint(routeD, "WP_D4", new Vector3(22f, 0.05f, 9f));
+
+        GameObject sentinelC = ObterOuCriarDuplicata(scene, sourceA, "Sentinela_C");
+        GameObject sentinelD = ObterOuCriarDuplicata(scene, sourceB, "Sentinela_D");
+        ConfigurarSentinela(sentinelC, "Sentinela_C", firstWaypointC.position, routeC, enemyLayer);
+        ConfigurarSentinela(sentinelD, "Sentinela_D", firstWaypointD.position, routeD, enemyLayer);
+        ConfigurarMascaraDefault(sentinelC, defaultLayer);
+        ConfigurarMascaraDefault(sentinelD, defaultLayer);
+
+        Undo.CollapseUndoOperations(undoGroup);
+        EditorSceneManager.MarkSceneDirty(scene);
+        Selection.objects = new UnityEngine.Object[] { sentinelC, sentinelD };
+        Selection.activeGameObject = sentinelC;
+        Debug.Log(
+            "Sentinela_C e Sentinela_D adicionadas com rotas próprias no fundo do pátio.",
+            sentinelC);
+    }
+
+    [MenuItem(CreateSentinelPrefabMenuPath)]
+    static void CriarPrefabEMaisSentinelas()
+    {
+        Scene scene = SceneManager.GetActiveScene();
+        if (!scene.IsValid() || !scene.isLoaded)
+        {
+            Debug.LogError("Abra uma cena antes de criar o prefab e as sentinelas.");
+            return;
+        }
+
+        if (EditorApplication.isPlaying)
+        {
+            Debug.LogError("Saia do Play Mode antes de criar o prefab e as sentinelas.");
+            return;
+        }
+
+        GameObject sentinelA = EncontrarNaCena(scene, "Sentinela_A");
+        GameObject sentinelB = EncontrarNaCena(scene, "Sentinela_B");
+        Transform patio = EncontrarPatio(scene);
+        if (sentinelA == null || sentinelB == null || patio == null)
+        {
+            Debug.LogError(
+                "A cena precisa conter Sentinela_A, Sentinela_B e Zona2_Patio com Chao_Zona2.");
+            return;
+        }
+
+        Transform routeA = EncontrarNaCena(scene, "Route_A")?.transform;
+        Transform routeB = EncontrarNaCena(scene, "Route_B")?.transform;
+        if (routeA == null || routeB == null || routeA.childCount == 0 || routeB.childCount == 0)
+        {
+            Debug.LogError("Route_A e Route_B precisam existir e conter waypoints.");
+            return;
+        }
+
+        int enemyLayer = LayerMask.NameToLayer(EnemyLayer);
+        int defaultLayer = LayerMask.NameToLayer("Default");
+        if (enemyLayer < 0 || defaultLayer < 0)
+        {
+            Debug.LogError("As layers Enemy e Default precisam existir no projeto.");
+            return;
+        }
+
+        if (!GarantirPastaPrefab())
+            return;
+
+        int undoGroup = Undo.GetCurrentGroup();
+        Undo.SetCurrentGroupName("Criar prefab e configurar quatro sentinelas");
+        if (!GarantirTagEnemy())
+        {
+            Undo.CollapseUndoOperations(undoGroup);
+            return;
+        }
+
+        Transform routeC = CriarOuAjustarRota(scene, patio, "Route_C");
+        Transform routeD = CriarOuAjustarRota(scene, patio, "Route_D");
+        Transform firstWaypointC = CriarOuAjustarWaypoint(
+            routeC,
+            "WP_C1",
+            new Vector3(-22f, 0.05f, 9f));
+        CriarOuAjustarWaypoint(routeC, "WP_C2", new Vector3(-22f, 0.05f, 13f));
+        CriarOuAjustarWaypoint(routeC, "WP_C3", new Vector3(-2f, 0.05f, 13f));
+        CriarOuAjustarWaypoint(routeC, "WP_C4", new Vector3(-2f, 0.05f, 9f));
+
+        Transform firstWaypointD = CriarOuAjustarWaypoint(
+            routeD,
+            "WP_D1",
+            new Vector3(2f, 0.05f, 9f));
+        CriarOuAjustarWaypoint(routeD, "WP_D2", new Vector3(2f, 0.05f, 13f));
+        CriarOuAjustarWaypoint(routeD, "WP_D3", new Vector3(22f, 0.05f, 13f));
+        CriarOuAjustarWaypoint(routeD, "WP_D4", new Vector3(22f, 0.05f, 9f));
+
+        ConfigurarSentinela(sentinelA, "Sentinela_A", sentinelA.transform.position, routeA, enemyLayer);
+        ConfigurarGuardAI(sentinelA, routeA, defaultLayer);
+
+        GameObject prefabAsset = PrefabUtility.SaveAsPrefabAsset(
+            sentinelA,
+            SentinelPrefabPath,
+            out bool saveSucceeded);
+        if (!saveSucceeded || prefabAsset == null)
+        {
+            Undo.RevertAllDownToGroup(undoGroup);
+            Debug.LogError("Não foi possível salvar Sentinela_A como " + SentinelPrefabPath + ".");
+            return;
+        }
+
+        ConfigurarGuardAI(sentinelA, routeA, defaultLayer);
+
+        Transform sentinelBParent = sentinelB.transform.parent;
+        GameObject existingC = EncontrarNaCena(scene, "Sentinela_C");
+        GameObject existingD = EncontrarNaCena(scene, "Sentinela_D");
+        Transform sentinelCParent = existingC != null ? existingC.transform.parent : sentinelA.transform.parent;
+        Transform sentinelDParent = existingD != null ? existingD.transform.parent : sentinelA.transform.parent;
+
+        sentinelB = CriarOuAtualizarInstanciaPrefab(
+            scene,
+            prefabAsset,
+            sentinelB,
+            "Sentinela_B",
+            sentinelBParent,
+            sentinelB.transform.position);
+        if (sentinelB == null)
+        {
+            Undo.RevertAllDownToGroup(undoGroup);
+            return;
+        }
+
+        GameObject sentinelC = CriarOuAtualizarInstanciaPrefab(
+            scene,
+            prefabAsset,
+            existingC,
+            "Sentinela_C",
+            sentinelCParent,
+            firstWaypointC.position);
+        GameObject sentinelD = CriarOuAtualizarInstanciaPrefab(
+            scene,
+            prefabAsset,
+            existingD,
+            "Sentinela_D",
+            sentinelDParent,
+            firstWaypointD.position);
+        if (sentinelC == null || sentinelD == null)
+        {
+            Undo.RevertAllDownToGroup(undoGroup);
+            return;
+        }
+
+        ConfigurarSentinela(sentinelB, "Sentinela_B", sentinelB.transform.position, routeB, enemyLayer);
+        ConfigurarSentinela(sentinelC, "Sentinela_C", firstWaypointC.position, routeC, enemyLayer);
+        ConfigurarSentinela(sentinelD, "Sentinela_D", firstWaypointD.position, routeD, enemyLayer);
+        ConfigurarGuardAI(sentinelB, routeB, defaultLayer);
+        ConfigurarGuardAI(sentinelC, routeC, defaultLayer);
+        ConfigurarGuardAI(sentinelD, routeD, defaultLayer);
+
+        AssetDatabase.SaveAssets();
+        Undo.CollapseUndoOperations(undoGroup);
+        EditorSceneManager.MarkSceneDirty(scene);
+        Selection.objects = new UnityEngine.Object[] { sentinelA, sentinelB, sentinelC, sentinelD };
+        Selection.activeGameObject = sentinelA;
+        Debug.Log(
+            "Sentinela.prefab criado; Sentinela_B substituída e Sentinela_C/D configuradas nas rotas do fundo do pátio.",
+            prefabAsset);
+    }
+
+    static bool GarantirPastaPrefab()
+    {
+        const string parentFolder = "Assets/_Project";
+        const string prefabFolder = parentFolder + "/Prefabs";
+        if (AssetDatabase.IsValidFolder(prefabFolder))
+            return true;
+
+        string guid = AssetDatabase.CreateFolder(parentFolder, "Prefabs");
+        if (!string.IsNullOrEmpty(guid) && AssetDatabase.IsValidFolder(prefabFolder))
+            return true;
+
+        Debug.LogError("Não foi possível criar a pasta " + prefabFolder + ".");
+        return false;
+    }
+
+    static GameObject CriarOuAtualizarInstanciaPrefab(
+        Scene scene,
+        GameObject prefabAsset,
+        GameObject existing,
+        string objectName,
+        Transform parent,
+        Vector3 position)
+    {
+        bool alreadyCorrectPrefab = existing != null &&
+            PrefabUtility.GetPrefabAssetPathOfNearestInstanceRoot(existing) == SentinelPrefabPath;
+
+        if (alreadyCorrectPrefab)
+        {
+            if (existing.transform.parent != parent)
+                Undo.SetTransformParent(existing.transform, parent, "Vincular " + objectName + " à cena");
+            Undo.RecordObject(existing, "Configurar instância " + objectName);
+            Undo.RecordObject(existing.transform, "Posicionar " + objectName);
+            existing.name = objectName;
+            existing.SetActive(true);
+            existing.transform.position = position;
+            existing.transform.rotation = Quaternion.identity;
+            return existing;
+        }
+
+        GameObject instance = PrefabUtility.InstantiatePrefab(prefabAsset, scene) as GameObject;
+        if (instance == null)
+        {
+            Debug.LogError("Não foi possível instanciar o prefab para " + objectName + ".");
+            return null;
+        }
+
+        Undo.RegisterCreatedObjectUndo(instance, "Criar instância " + objectName);
+        if (parent != null)
+            Undo.SetTransformParent(instance.transform, parent, "Vincular " + objectName + " à cena");
+
+        Undo.RecordObject(instance, "Nomear " + objectName);
+        Undo.RecordObject(instance.transform, "Posicionar " + objectName);
+        instance.name = objectName;
+        instance.SetActive(true);
+        instance.transform.position = position;
+        instance.transform.rotation = Quaternion.identity;
+
+        if (existing != null)
+            Undo.DestroyObjectImmediate(existing);
+
+        return instance;
+    }
+
+    static GameObject ObterOuCriarDuplicata(Scene scene, GameObject source, string duplicateName)
+    {
+        GameObject duplicate = EncontrarNaCena(scene, duplicateName);
+        if (duplicate != null)
+            return duplicate;
+
+        duplicate = UnityEngine.Object.Instantiate(source);
+        Undo.RegisterCreatedObjectUndo(duplicate, "Duplicar como " + duplicateName);
+        Undo.RecordObject(duplicate, "Ativar " + duplicateName);
+        duplicate.name = duplicateName;
+        duplicate.SetActive(true);
+        return duplicate;
+    }
+
+    static void ConfigurarMascaraDefault(GameObject sentinel, int defaultLayer)
+    {
+        GuardAI guardAI = sentinel.GetComponent<GuardAI>();
+        if (guardAI == null)
+            return;
+
+        Undo.RecordObject(guardAI, "Configurar obstacleMask para Default");
+        guardAI.obstacleMask = 1 << defaultLayer;
+        EditorUtility.SetDirty(guardAI);
+    }
+
+    static void ConfigurarGuardAI(GameObject sentinel, Transform route, int defaultLayer)
+    {
+        GuardAI guardAI = sentinel.GetComponent<GuardAI>();
+        if (guardAI == null)
+            guardAI = Undo.AddComponent<GuardAI>(sentinel);
+
+        Undo.RecordObject(guardAI, "Ligar GuardAI e rota");
+        guardAI.agent = sentinel.GetComponent<NavMeshAgent>();
+        guardAI.patrolRoute = route;
+        guardAI.obstacleMask = 1 << defaultLayer;
+        guardAI.enabled = true;
+        EditorUtility.SetDirty(guardAI);
     }
 
     static bool PertenceACena(GameObject gameObject, Scene scene)

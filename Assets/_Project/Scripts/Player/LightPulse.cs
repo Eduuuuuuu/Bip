@@ -18,6 +18,10 @@ public class LightPulse : MonoBehaviour
             return;
 
         spent = true;
+        IStunnable stunnable = other.GetComponentInParent<IStunnable>();
+        if (stunnable != null)
+            stunnable.TryStun();
+
         Health health = other.GetComponentInParent<Health>();
         if (health != null)
             health.TakeDamage(Damage);

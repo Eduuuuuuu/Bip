@@ -5,6 +5,7 @@ public class Health : MonoBehaviour
 {
     [Header("Vida")]
     public int maxHealth = 100;
+    [Min(0f)] public float damageMultiplier = 1f;
     public bool invulnerable;
 
     public int Current { get; private set; }
@@ -30,6 +31,7 @@ public class Health : MonoBehaviour
     void OnValidate()
     {
         maxHealth = Mathf.Max(1, maxHealth);
+        damageMultiplier = Mathf.Max(0f, damageMultiplier);
         if (Application.isPlaying)
         {
             Current = Mathf.Clamp(Current, 0, maxHealth);
@@ -42,7 +44,11 @@ public class Health : MonoBehaviour
         if (invulnerable || isDead || damage <= 0)
             return;
 
-        Current = Mathf.Max(0, Current - damage);
+        int adjustedDamage = Mathf.RoundToInt(damage * damageMultiplier);
+        if (adjustedDamage <= 0)
+            return;
+
+        Current = Mathf.Max(0, Current - adjustedDamage);
         OnChanged?.Invoke(Current, maxHealth);
 
         if (Current == 0)
