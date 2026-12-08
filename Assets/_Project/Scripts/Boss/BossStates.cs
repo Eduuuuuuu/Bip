@@ -509,3 +509,4 @@ public class DeathState : BossState
             boss.transform.position + Vector3.up,
             boss.transform.rotation);
     }
+}

@@ -15,6 +15,10 @@ public static class Aula1Setup
     const string CreateAnimatorMenuPath = "Bip_project/Aula 1/Criar Animator do Bip";
     const string PlazaColliderMenuPath = "Bip_project/Aula 1/Converter Praça Central para Box Collider";
     const string BipAnimatorControllerPath = "Assets/_Project/Art/Characters/Bip.controller";
+    const string BipAnimatedMaterialPath = "Assets/_Project/Art/Characters/Bip/Animations/BipAnimated.mat";
+    const string BipDiffuseTexturePath = "Assets/_Project/Art/Characters/Bip/Animations/Meshy_AI_Cute_Explorer_Robot_20261127_animated_unity_humanoid_Running.png";
+    const string BipNormalTexturePath = "Assets/_Project/Art/Characters/Bip/Animations/Meshy_AI_Cute_Explorer_Robot_20261127_animated_unity_humanoid_Running_normal.png";
+    const string BipMetallicTexturePath = "Assets/_Project/Art/Characters/Bip/Animations/Meshy_AI_Cute_Explorer_Robot_20261127_animated_unity_humanoid_Running_metallic.png";
     const string PlayerTag = "Player";
     const string PlayerLayer = "Player";
     static readonly Color Grey = new Color(0.5f, 0.5f, 0.5f);
@@ -219,17 +223,6 @@ public static class Aula1Setup
             return;
         }
 
-        Animator animator = selecionado.GetComponent<Animator>();
-        if (animator == null)
-            animator = selecionado.GetComponentInChildren<Animator>(true);
-
-        PlayerMovement movement = selecionado.GetComponent<PlayerMovement>();
-        if (animator == null || movement == null)
-        {
-            Debug.LogError("O objeto selecionado precisa ter um PlayerMovement e um Animator nele ou em um filho.", selecionado);
-            return;
-        }
-
         string controllerFolder = Path.GetDirectoryName(BipAnimatorControllerPath).Replace('\\', '/');
         if (!AssetDatabase.IsValidFolder(controllerFolder))
         {
@@ -238,20 +231,43 @@ public static class Aula1Setup
         }
 
         List<string> fbxPaths = EncontrarFbxDoBip();
+        string characterPath = EncontrarModeloRigged(fbxPaths);
+        GameObject characterPrefab = characterPath != null
+            ? AssetDatabase.LoadAssetAtPath<GameObject>(characterPath)
+            : null;
+        Avatar avatar = characterPath != null ? EncontrarAvatar(characterPath) : null;
+        if (characterPrefab == null || avatar == null)
+        {
+            Debug.LogError(
+                "O FBX do personagem precisa ter um modelo rigado e um Avatar Humanoid válido.",
+                selecionado);
+            return;
+        }
+
+        Material animatedMaterial = GarantirMaterialAnimado();
+        if (animatedMaterial == null)
+            return;
+
         AnimationClip idleClip = EncontrarClip(fbxPaths, "idle", "parado", "parada", "descanso", "descansando", "ocioso", "inativo");
         AnimationClip walkClip = EncontrarClip(fbxPaths, "walk", "andar", "andando", "caminhar", "caminhada");
         AnimationClip runClip = EncontrarClip(fbxPaths, "run", "correr", "correndo", "corrida");
 
+        if (runClip == null)
+        {
+            Debug.LogError("Nenhum clipe de corrida foi encontrado nos FBXs do Bip.", selecionado);
+            return;
+        }
+
         AvisarClipAusente(idleClip, "Idle", 0f, fbxPaths);
         AvisarClipAusente(walkClip, "Andar", 0.5f, fbxPaths);
-        AvisarClipAusente(runClip, "Correr", 1f, fbxPaths);
 
         AnimatorController controller = AssetDatabase.LoadAssetAtPath<AnimatorController>(BipAnimatorControllerPath);
         if (controller == null)
             controller = AnimatorController.CreateAnimatorControllerAtPath(BipAnimatorControllerPath);
 
         Undo.RecordObject(controller, "Configurar Animator do Bip");
-        GarantirParametroSpeed(controller);
+        GarantirParametroAnimator(controller, "Speed", AnimatorControllerParameterType.Float);
+        GarantirParametroAnimator(controller, "Attack", AnimatorControllerParameterType.Trigger);
 
         AnimatorControllerLayer[] layers = controller.layers;
         if (layers.Length == 0 || layers[0].stateMachine == null)
@@ -267,12 +283,15 @@ public static class Aula1Setup
         blendTree.blendType = BlendTreeType.Simple1D;
         blendTree.blendParameter = "Speed";
         blendTree.useAutomaticThresholds = false;
-        blendTree.children = new[]
-        {
-            CriarFilhoBlendTree(idleClip, 0f),
-            CriarFilhoBlendTree(walkClip, 0.5f),
-            CriarFilhoBlendTree(runClip, 1f)
-        };
+        bool onlyRunClip = idleClip == null && walkClip == null;
+        blendTree.children = onlyRunClip
+            ? new[] { CriarFilhoBlendTree(runClip, 0f) }
+            : new[]
+            {
+                CriarFilhoBlendTree(idleClip, 0f),
+                CriarFilhoBlendTree(walkClip, 0.5f),
+                CriarFilhoBlendTree(runClip, 1f)
+            };
 
         AnimatorState locomotionState = EncontrarEstado(stateMachine, "Locomocao");
         if (locomotionState == null)
@@ -291,23 +310,135 @@ public static class Aula1Setup
         }
 
         Undo.RecordObject(locomotionState, "Configurar Blend Tree do Bip");
-        locomotionState.motion = blendTree;
         stateMachine.defaultState = locomotionState;
+        AnimatorState runState = null;
+        if (onlyRunClip)
+        {
+            locomotionState.motion = null;
+            runState = EncontrarEstado(stateMachine, "Corrida");
+            if (runState == null)
+                runState = stateMachine.AddState("Corrida");
+            Undo.RecordObject(runState, "Configurar estado de corrida do Bip");
+            runState.motion = runClip;
+            ConfigurarTransicao(locomotionState, runState, AnimatorConditionMode.Greater, 0.01f);
+            ConfigurarTransicao(runState, locomotionState, AnimatorConditionMode.Less, 0.01f);
+        }
+        else
+        {
+            locomotionState.motion = blendTree;
+        }
+
+        int undoGroup = Undo.GetCurrentGroup();
+        Undo.SetCurrentGroupName("Criar Animator do Bip");
+
+        GameObject animatedModel = PrepararModeloAnimado(selecionado, characterPrefab);
+        if (animatedModel == null)
+            return;
+        AplicarMaterialAnimado(animatedModel, animatedMaterial);
+
+        CharacterController characterController = selecionado.GetComponent<CharacterController>();
+        if (characterController == null)
+            characterController = Undo.AddComponent<CharacterController>(selecionado);
+        Undo.RecordObject(characterController, "Ajustar CharacterController ao Bip animado");
+        AjustarControllerAoModelo(selecionado.transform, characterController);
+
+        PlayerMovement movement = selecionado.GetComponent<PlayerMovement>();
+        if (movement == null)
+            movement = Undo.AddComponent<PlayerMovement>(selecionado);
+
+        Animator animator = animatedModel.GetComponent<Animator>();
+        if (animator == null)
+            animator = animatedModel.GetComponentInChildren<Animator>(true);
+        if (animator == null)
+            animator = Undo.AddComponent<Animator>(animatedModel);
+
+        Animator[] animators = selecionado.GetComponentsInChildren<Animator>(true);
+        for (int i = 0; i < animators.Length; i++)
+        {
+            if (animators[i] == animator || !animators[i].enabled)
+                continue;
+
+            Undo.RecordObject(animators[i], "Desativar Animator duplicado do Bip");
+            animators[i].enabled = false;
+            EditorUtility.SetDirty(animators[i]);
+        }
 
         EditorUtility.SetDirty(blendTree);
         EditorUtility.SetDirty(stateMachine);
         EditorUtility.SetDirty(controller);
+        if (runState != null)
+            EditorUtility.SetDirty(runState);
         AssetDatabase.SaveAssets();
 
         Undo.RecordObject(animator, "Atribuir Animator Controller do Bip");
         animator.runtimeAnimatorController = controller;
+        animator.avatar = avatar;
+        animator.applyRootMotion = false;
+        animator.enabled = true;
+
         Undo.RecordObject(movement, "Associar Animator ao movimento do Bip");
         movement.animator = animator;
         EditorUtility.SetDirty(animator);
         EditorUtility.SetDirty(movement);
 
+        BipAnimationVisuals visuals = selecionado.GetComponent<BipAnimationVisuals>();
+        if (visuals == null)
+            visuals = Undo.AddComponent<BipAnimationVisuals>(selecionado);
+        Undo.RecordObject(visuals, "Configurar visual parado e animado do Bip");
+        visuals.animator = animator;
+        visuals.animatedModelRoot = animatedModel.transform;
+        Renderer[] allRenderers = selecionado.GetComponentsInChildren<Renderer>(true);
+        List<Renderer> idleRenderers = new List<Renderer>();
+        List<Renderer> animatedRenderers = new List<Renderer>();
+        for (int i = 0; i < allRenderers.Length; i++)
+        {
+            Transform rendererTransform = allRenderers[i].transform;
+            if (rendererTransform == animatedModel.transform ||
+                rendererTransform.IsChildOf(animatedModel.transform))
+                animatedRenderers.Add(allRenderers[i]);
+            else
+                idleRenderers.Add(allRenderers[i]);
+        }
+
+        visuals.idleRenderers = idleRenderers.ToArray();
+        visuals.animatedRenderers = animatedRenderers.ToArray();
+        DefinirRenderersNoEditor(visuals.idleRenderers, true);
+        DefinirRenderersNoEditor(visuals.animatedRenderers, false);
+        EditorUtility.SetDirty(visuals);
+
+        string idleHeight = TentarObterBounds(
+            selecionado,
+            animatedModel.transform,
+            true,
+            out Bounds idleBounds)
+            ? idleBounds.size.y.ToString("F3")
+            : "indisponível";
+        string animatedHeight = TentarObterBounds(
+            animatedModel,
+            null,
+            true,
+            out Bounds animatedBounds)
+            ? animatedBounds.size.y.ToString("F3")
+            : "indisponível";
+        Debug.Log(
+            "Bip escala: parado=" + idleHeight + " m, corrida=" + animatedHeight +
+            " m, escala raiz Bip=" + selecionado.transform.localScale +
+            ", escala local do modelo animado=" + animatedModel.transform.localScale + ".",
+            selecionado);
+
+        Undo.CollapseUndoOperations(undoGroup);
         EditorSceneManager.MarkSceneDirty(selecionado.scene);
-        Debug.Log("Animator do Bip criado/configurado e atribuído ao personagem.", selecionado);
+        Debug.Log("Modelo rigado e Animator do Bip configurados com o clipe Running.", selecionado);
+    }
+
+    static void DefinirRenderersNoEditor(Renderer[] renderers, bool enabled)
+    {
+        for (int i = 0; i < renderers.Length; i++)
+        {
+            Undo.RecordObject(renderers[i], "Alternar visual do Bip");
+            renderers[i].enabled = enabled;
+            EditorUtility.SetDirty(renderers[i]);
+        }
     }
 
     static List<string> EncontrarFbxDoBip()
@@ -329,6 +460,280 @@ public static class Aula1Setup
             Debug.LogWarning("Nenhum FBX do Bip foi encontrado em Assets; as animações sem clipe permanecerão vazias.");
 
         return paths;
+    }
+
+    static string EncontrarModeloRigged(List<string> fbxPaths)
+    {
+        for (int i = 0; i < fbxPaths.Count; i++)
+        {
+            if (Path.GetFileName(fbxPaths[i]).IndexOf(
+                    "_character_unity_humanoid",
+                    StringComparison.OrdinalIgnoreCase) >= 0)
+                return fbxPaths[i];
+        }
+
+        return null;
+    }
+
+    static Avatar EncontrarAvatar(string assetPath)
+    {
+        UnityEngine.Object[] assets = AssetDatabase.LoadAllAssetsAtPath(assetPath);
+        for (int i = 0; i < assets.Length; i++)
+        {
+            Avatar avatar = assets[i] as Avatar;
+            if (avatar != null && avatar.isValid && avatar.isHuman)
+                return avatar;
+        }
+
+        return null;
+    }
+
+    static GameObject PrepararModeloAnimado(GameObject bip, GameObject characterPrefab)
+    {
+        const string AnimatedModelName = "Bip_AnimatedModel";
+        Transform existingModel = bip.transform.Find(AnimatedModelName);
+        bool hasOriginalBounds = TentarObterBounds(
+            bip,
+            existingModel,
+            existingModel != null,
+            out Bounds originalBounds) &&
+            originalBounds.size.y > 0.001f;
+
+        if (existingModel != null)
+        {
+            GameObject source = PrefabUtility.GetCorrespondingObjectFromSource(existingModel.gameObject);
+            if (source != characterPrefab)
+            {
+                Debug.LogError(
+                    "Já existe um filho Bip_AnimatedModel de outro prefab. Ele foi preservado.",
+                    existingModel);
+                return null;
+            }
+
+            if (hasOriginalBounds)
+                AlinharModeloAnimado(existingModel.gameObject, bip.transform, originalBounds);
+            else if (TentarObterBounds(existingModel.gameObject, null, false, out Bounds existingBounds))
+                AlinharModeloAnimado(
+                    existingModel.gameObject,
+                    bip.transform,
+                    new Bounds(
+                        new Vector3(
+                            bip.transform.position.x,
+                            bip.transform.position.y + existingBounds.size.y * 0.5f,
+                            bip.transform.position.z),
+                        existingBounds.size));
+            OcultarRenderersAnteriores(bip, existingModel);
+            return existingModel.gameObject;
+        }
+
+        if (characterPrefab.GetComponentsInChildren<SkinnedMeshRenderer>(true).Length == 0)
+        {
+            Debug.LogError("O FBX do personagem não contém uma malha esquelética.", characterPrefab);
+            return null;
+        }
+
+        GameObject model = PrefabUtility.InstantiatePrefab(characterPrefab, bip.scene) as GameObject;
+        if (model == null)
+        {
+            Debug.LogError("Não foi possível instanciar o FBX rigado do Bip.", characterPrefab);
+            return null;
+        }
+
+        Undo.RegisterCreatedObjectUndo(model, "Adicionar modelo rigado do Bip");
+        Undo.SetTransformParent(model.transform, bip.transform, "Vincular modelo rigado ao Bip");
+        Undo.RecordObject(model.transform, "Alinhar modelo rigado do Bip");
+        model.name = AnimatedModelName;
+        model.transform.localPosition = Vector3.zero;
+        model.transform.localRotation = Quaternion.identity;
+        model.transform.localScale = Vector3.one;
+
+        if (hasOriginalBounds)
+            AlinharModeloAnimado(model, bip.transform, originalBounds);
+        else if (TentarObterBounds(model, null, false, out Bounds modelBounds))
+            AlinharModeloAnimado(
+                model,
+                bip.transform,
+                new Bounds(
+                    new Vector3(
+                        bip.transform.position.x,
+                        bip.transform.position.y + modelBounds.size.y * 0.5f,
+                        bip.transform.position.z),
+                    modelBounds.size));
+
+        OcultarRenderersAnteriores(bip, model.transform);
+        return model;
+    }
+
+    static void AlinharModeloAnimado(GameObject model, Transform bip, Bounds targetBounds)
+    {
+        if (targetBounds.size.y <= 0.001f ||
+            !TentarObterBounds(model, null, true, out Bounds modelBounds) ||
+            modelBounds.size.y <= 0.001f)
+            return;
+
+        float scaleRatio = targetBounds.size.y / modelBounds.size.y;
+        if (float.IsNaN(scaleRatio) || float.IsInfinity(scaleRatio) || scaleRatio <= 0f)
+            return;
+
+        model.transform.localScale *= scaleRatio;
+        if (!TentarObterBounds(model, null, true, out modelBounds))
+            return;
+
+        Vector3 worldOffset = new Vector3(
+            targetBounds.center.x - modelBounds.center.x,
+            targetBounds.min.y - modelBounds.min.y,
+            targetBounds.center.z - modelBounds.center.z);
+        model.transform.localPosition += bip.InverseTransformVector(worldOffset);
+    }
+
+    static void OcultarRenderersAnteriores(GameObject bip, Transform animatedModel)
+    {
+        Renderer[] renderers = bip.GetComponentsInChildren<Renderer>(true);
+        for (int i = 0; i < renderers.Length; i++)
+        {
+            Transform rendererTransform = renderers[i].transform;
+            if (rendererTransform == animatedModel || rendererTransform.IsChildOf(animatedModel))
+                continue;
+
+            if (renderers[i].enabled)
+            {
+                Undo.RecordObject(renderers[i], "Ocultar modelo estático do Bip");
+                renderers[i].enabled = false;
+                EditorUtility.SetDirty(renderers[i]);
+            }
+        }
+    }
+
+    static bool TentarObterBounds(
+        GameObject root,
+        Transform ignoredRoot,
+        bool includeDisabled,
+        out Bounds bounds)
+    {
+        bounds = default;
+        bool hasBounds = false;
+        Renderer[] renderers = root.GetComponentsInChildren<Renderer>(true);
+        for (int i = 0; i < renderers.Length; i++)
+        {
+            Transform rendererTransform = renderers[i].transform;
+            if ((!includeDisabled && !renderers[i].enabled) ||
+                (ignoredRoot != null &&
+                 (rendererTransform == ignoredRoot || rendererTransform.IsChildOf(ignoredRoot))))
+                continue;
+
+            if (!hasBounds)
+            {
+                bounds = renderers[i].bounds;
+                hasBounds = true;
+            }
+            else
+            {
+                bounds.Encapsulate(renderers[i].bounds);
+            }
+        }
+
+        return hasBounds;
+    }
+
+    static Material GarantirMaterialAnimado()
+    {
+        Shader shader = Shader.Find("Universal Render Pipeline/Lit");
+        if (shader == null)
+        {
+            Debug.LogError("O shader Universal Render Pipeline/Lit não foi encontrado.");
+            return null;
+        }
+
+        TextureImporter normalImporter = AssetImporter.GetAtPath(BipNormalTexturePath) as TextureImporter;
+        if (normalImporter == null)
+        {
+            Debug.LogError("A textura normal da animação não foi encontrada: " + BipNormalTexturePath);
+            return null;
+        }
+
+        if (normalImporter.textureType != TextureImporterType.NormalMap)
+        {
+            Undo.RecordObject(normalImporter, "Configurar textura normal do Bip");
+            normalImporter.textureType = TextureImporterType.NormalMap;
+            normalImporter.SaveAndReimport();
+        }
+
+        Texture2D diffuse = AssetDatabase.LoadAssetAtPath<Texture2D>(BipDiffuseTexturePath);
+        Texture2D normal = AssetDatabase.LoadAssetAtPath<Texture2D>(BipNormalTexturePath);
+        Texture2D metallic = AssetDatabase.LoadAssetAtPath<Texture2D>(BipMetallicTexturePath);
+        if (diffuse == null || normal == null)
+        {
+            Debug.LogError("As texturas de cor e normal do modelo animado precisam estar importadas.");
+            return null;
+        }
+
+        Material material = AssetDatabase.LoadAssetAtPath<Material>(BipAnimatedMaterialPath);
+        if (material == null)
+        {
+            material = new Material(shader) { name = "BipAnimated" };
+            AssetDatabase.CreateAsset(material, BipAnimatedMaterialPath);
+        }
+
+        material.shader = shader;
+        material.SetColor("_BaseColor", Color.white);
+        material.SetTexture("_BaseMap", diffuse);
+        material.SetTexture("_MainTex", diffuse);
+        material.SetTexture("_BumpMap", normal);
+        material.SetFloat("_BumpScale", 1f);
+        material.SetTexture("_MetallicGlossMap", metallic);
+        material.SetFloat("_Metallic", metallic != null ? 0.25f : 0f);
+        material.SetFloat("_Smoothness", 0.35f);
+        EditorUtility.SetDirty(material);
+        AssetDatabase.SaveAssets();
+        return material;
+    }
+
+    static void AplicarMaterialAnimado(GameObject model, Material material)
+    {
+        Renderer[] renderers = model.GetComponentsInChildren<Renderer>(true);
+        for (int i = 0; i < renderers.Length; i++)
+        {
+            Material[] materials = renderers[i].sharedMaterials;
+            if (materials.Length == 0)
+                materials = new Material[1];
+
+            for (int j = 0; j < materials.Length; j++)
+                materials[j] = material;
+
+            Undo.RecordObject(renderers[i], "Aplicar material do Bip animado");
+            renderers[i].sharedMaterials = materials;
+            EditorUtility.SetDirty(renderers[i]);
+        }
+    }
+
+    static void ConfigurarTransicao(
+        AnimatorState source,
+        AnimatorState destination,
+        AnimatorConditionMode conditionMode,
+        float threshold)
+    {
+        AnimatorStateTransition transition = null;
+        AnimatorStateTransition[] transitions = source.transitions;
+        for (int i = 0; i < transitions.Length; i++)
+        {
+            if (transitions[i].destinationState == destination)
+            {
+                transition = transitions[i];
+                break;
+            }
+        }
+
+        if (transition == null)
+            transition = source.AddTransition(destination);
+
+        AnimatorCondition[] conditions = transition.conditions;
+        for (int i = conditions.Length - 1; i >= 0; i--)
+            transition.RemoveCondition(conditions[i]);
+
+        transition.hasExitTime = false;
+        transition.hasFixedDuration = true;
+        transition.duration = 0.1f;
+        transition.AddCondition(conditionMode, threshold, "Speed");
     }
 
     static AnimationClip EncontrarClip(List<string> fbxPaths, params string[] variacoes)
@@ -362,24 +767,27 @@ public static class Aula1Setup
         Debug.LogWarning(origem + ": " + nome + " (Speed " + threshold + ") ficará vazio.");
     }
 
-    static void GarantirParametroSpeed(AnimatorController controller)
+    static void GarantirParametroAnimator(
+        AnimatorController controller,
+        string parameterName,
+        AnimatorControllerParameterType parameterType)
     {
         AnimatorControllerParameter[] parameters = controller.parameters;
         for (int i = 0; i < parameters.Length; i++)
         {
-            if (parameters[i].name != "Speed")
+            if (parameters[i].name != parameterName)
                 continue;
 
-            if (parameters[i].type != AnimatorControllerParameterType.Float)
+            if (parameters[i].type != parameterType)
             {
                 controller.RemoveParameter(i);
-                controller.AddParameter("Speed", AnimatorControllerParameterType.Float);
+                controller.AddParameter(parameterName, parameterType);
             }
 
             return;
         }
 
-        controller.AddParameter("Speed", AnimatorControllerParameterType.Float);
+        controller.AddParameter(parameterName, parameterType);
     }
 
     static BlendTree EncontrarOuCriarBlendTree(string controllerPath, AnimatorController controller)
