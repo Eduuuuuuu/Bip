@@ -740,7 +740,7 @@ public static class Aula2Setup
 
     static Canvas EncontrarCanvasNaCena()
     {
-        Canvas[] canvases = Object.FindObjectsByType<Canvas>(FindObjectsInactive.Include, FindObjectsSortMode.None);
+        Canvas[] canvases = Object.FindObjectsByType<Canvas>(FindObjectsInactive.Include);
         for (int i = 0; i < canvases.Length; i++)
         {
             if (canvases[i].gameObject.name == CanvasName)

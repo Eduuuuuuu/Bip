@@ -8,12 +8,17 @@ public class PlayerMovement : MonoBehaviour
     public float jumpHeight = 1.2f;
     public float gravity = -20f;
 
+    [Header("Character Controller")]
+    public float stepOffset = 0.3f;
+    public float skinWidth = 0.01f;
+
     [Header("Referências")]
     public Camera cam;
     public Animator animator;
 
     const float TurnSpeed = 720f;
     const float AnimationDampTime = 0.1f;
+    const float DefaultStepOffset = 0.3f;
 
     CharacterController controller;
     PlayerCameraFollow cameraFollow;
@@ -30,6 +35,10 @@ public class PlayerMovement : MonoBehaviour
             enabled = false;
             return;
         }
+
+        float configuredStepOffset = stepOffset > 0f ? stepOffset : DefaultStepOffset;
+        controller.stepOffset = Mathf.Min(configuredStepOffset, Mathf.Max(0f, controller.height * 0.5f));
+        controller.skinWidth = Mathf.Max(0.01f, skinWidth);
 
         cam = cam != null ? cam : Camera.main;
         cameraFollow = cam != null ? cam.GetComponent<PlayerCameraFollow>() : null;
@@ -76,10 +85,11 @@ public class PlayerMovement : MonoBehaviour
                 transform.rotation, targetRotation, TurnSpeed * Time.deltaTime);
         }
 
-        if (controller.isGrounded && verticalVelocity < 0f)
+        bool groundedBeforeMove = controller.isGrounded;
+        if (groundedBeforeMove && verticalVelocity < 0f)
             verticalVelocity = -2f;
 
-        if (controller.isGrounded && jumpAction.WasPressedThisFrame())
+        if (groundedBeforeMove && jumpAction.WasPressedThisFrame())
             verticalVelocity = Mathf.Sqrt(Mathf.Max(0f, jumpHeight * -2f * gravity));
 
         verticalVelocity += gravity * Time.deltaTime;

@@ -6,7 +6,7 @@ public class SpikeMarker : MonoBehaviour
     const float WarningDuration = 1f;
     const float SpikeVisibleDuration = 0.6f;
     const float DamageRange = 1.2f;
-    const int Damage = 15;
+    const int Damage = 20;
 
     [Header("Player")]
     public Transform player;

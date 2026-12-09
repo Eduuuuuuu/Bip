@@ -96,6 +96,15 @@
                     "initialStateCheck": false
                 },
                 {
+                    "name": "Laser",
+                    "type": "Button",
+                    "id": "060e2246-d166-4153-84d2-4a1d920c8747",
+                    "expectedControlType": "Button",
+                    "processors": "",
+                    "interactions": "",
+                    "initialStateCheck": false
+                },
+                {
                     "name": "ToggleAim",
                     "type": "Button",
                     "id": "55759e43-e03c-4cdb-b389-55a5b78103d7",
@@ -289,7 +298,7 @@
                     "interactions": "",
                     "processors": "",
                     "groups": ";Keyboard&Mouse",
-                    "action": "Attack",
+                    "action": "Pulse",
                     "isComposite": false,
                     "isPartOfComposite": false
                 },
@@ -509,7 +518,7 @@
                     "interactions": "",
                     "processors": "",
                     "groups": "Keyboard&Mouse",
-                    "action": "Pulse",
+                    "action": "Laser",
                     "isComposite": false,
                     "isPartOfComposite": false
                 },

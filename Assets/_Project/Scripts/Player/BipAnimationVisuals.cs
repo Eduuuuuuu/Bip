@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UnityEngine;
 
 public class BipAnimationVisuals : MonoBehaviour
@@ -10,29 +11,35 @@ public class BipAnimationVisuals : MonoBehaviour
 
     static readonly int SpeedParameter = Animator.StringToHash("Speed");
     const float MovementThreshold = 0.01f;
-    const int RunScaleCalibrationSamples = 6;
-    const int RunScaleCalibrationMaxFrames = 12;
+    const float MaxRunScaleFactor = 1.45f;
+    const float RunGroundContactOffset = 0.1f;
+    const int RunPositionCalibrationSamples = 6;
+    const int RunPositionCalibrationMaxFrames = 12;
 
     bool hasCurrentState;
     bool isMoving;
     bool hasLoggedRunAdjustment;
     bool hasHeightReference;
-    bool runScaleCalibrated;
+    bool runPositionCalibrated;
+    bool hasRunPosition;
     bool animatorCullingModeChanged;
     float idleGroundOffset;
     float idleReferenceHeight;
-    float footGroundOffset;
     float runScaleFactor = 1f;
     float accumulatedRunHeight;
     float averageRunHeight;
-    float lastFootCorrection;
-    int runScaleSampleCount;
-    int runScaleCalibrationFrameCount;
+    float lastGroundCorrection;
+    int runPositionSampleCount;
+    int runPositionCalibrationFrameCount;
     Vector3 animatedModelBasePosition;
     Vector3 animatedModelBaseScale;
-    Transform leftFoot;
-    Transform rightFoot;
+    Vector3 animatedModelRunPosition;
+    Transform hips;
+    Transform[] animatedChildTransforms;
+    Vector3[] animatedChildBaseScales;
+    float hipsBaseLocalY;
     Mesh calibrationMesh;
+    readonly List<Vector3> bakedVertices = new List<Vector3>(4096);
     AnimatorCullingMode originalAnimatorCullingMode;
 
     void Awake()
@@ -45,6 +52,26 @@ public class BipAnimationVisuals : MonoBehaviour
         {
             animatedModelBasePosition = animatedModelRoot.localPosition;
             animatedModelBaseScale = animatedModelRoot.localScale;
+            Transform[] modelTransforms = animatedModelRoot.GetComponentsInChildren<Transform>(true);
+            animatedChildTransforms = new Transform[Mathf.Max(0, modelTransforms.Length - 1)];
+            animatedChildBaseScales = new Vector3[animatedChildTransforms.Length];
+            int childIndex = 0;
+            for (int i = 0; i < modelTransforms.Length; i++)
+            {
+                if (modelTransforms[i] == animatedModelRoot)
+                    continue;
+
+                animatedChildTransforms[childIndex] = modelTransforms[i];
+                animatedChildBaseScales[childIndex] = modelTransforms[i].localScale;
+                childIndex++;
+            }
+        }
+
+        if (animator != null && animator.isHuman)
+        {
+            hips = animator.GetBoneTransform(HumanBodyBones.Hips);
+            if (hips != null)
+                hipsBaseLocalY = hips.localPosition.y;
         }
 
         calibrationMesh = new Mesh
@@ -62,22 +89,6 @@ public class BipAnimationVisuals : MonoBehaviour
         else
         {
             Debug.LogError("BipAnimationVisuals não encontrou os limites do modelo parado.", this);
-        }
-
-        if (animator != null && animator.isHuman)
-        {
-            leftFoot = animator.GetBoneTransform(HumanBodyBones.LeftFoot);
-            rightFoot = animator.GetBoneTransform(HumanBodyBones.RightFoot);
-            Transform lowestFoot = ObterPeMaisBaixo();
-            if (lowestFoot != null && hasHeightReference)
-            {
-                footGroundOffset = lowestFoot.position.y -
-                    (transform.position.y + idleGroundOffset);
-            }
-            else
-            {
-                Debug.LogError("BipAnimationVisuals não encontrou os ossos dos pés do Bip.", this);
-            }
         }
 
         Debug.Log(
@@ -99,19 +110,29 @@ public class BipAnimationVisuals : MonoBehaviour
         if (!moving || animatedModelRoot == null)
             return;
 
-        if (!runScaleCalibrated && !CalibrarEscalaDaCorrida())
-            return;
+        if (!runPositionCalibrated)
+        {
+            animatedModelRoot.localScale = animatedModelBaseScale;
+            StabilizarPoseVertical();
+            if (!CalibrarPosicaoDaCorrida())
+                return;
+        }
 
         animatedModelRoot.localScale = animatedModelBaseScale * runScaleFactor;
-        AlinharPesAoChao();
+        StabilizarPoseVertical();
+        if (!hasRunPosition)
+            AlinharModeloAnimadoAoChao();
+        else
+            animatedModelRoot.localPosition = animatedModelRunPosition;
+        StabilizarPoseVertical();
         if (!hasLoggedRunAdjustment)
         {
             Debug.Log(
                 "Bip corrida: altura parada=" + idleReferenceHeight.ToString("F3") +
-                " m, altura amostrada=" + averageRunHeight.ToString("F3") +
-                " m, fator fixo=" + runScaleFactor.ToString("F3") +
-                ", escala corrida=" + animatedModelRoot.localScale +
-                ", correção dos pés=" + lastFootCorrection.ToString("F3") + " m.",
+                " m, altura da pose estabilizada=" + averageRunHeight.ToString("F3") +
+                " m, fator de escala=" + runScaleFactor.ToString("F3") +
+                ", escala fixa=" + animatedModelRoot.localScale +
+                ", correção fixa do chão=" + lastGroundCorrection.ToString("F3") + " m.",
                 this);
             hasLoggedRunAdjustment = true;
         }
@@ -125,12 +146,6 @@ public class BipAnimationVisuals : MonoBehaviour
         isMoving = moving;
         hasCurrentState = true;
         hasLoggedRunAdjustment = false;
-        runScaleCalibrated = false;
-        runScaleFactor = 1f;
-        accumulatedRunHeight = 0f;
-        averageRunHeight = 0f;
-        runScaleSampleCount = 0;
-        runScaleCalibrationFrameCount = 0;
 
         if (animatedModelRoot != null)
         {
@@ -138,8 +153,8 @@ public class BipAnimationVisuals : MonoBehaviour
             animatedModelRoot.localScale = animatedModelBaseScale;
         }
 
-        DefinirRenderers(idleRenderers, true);
-        DefinirRenderers(animatedRenderers, false);
+        DefinirRenderers(idleRenderers, !moving || !runPositionCalibrated);
+        DefinirRenderers(animatedRenderers, moving && runPositionCalibrated);
 
         if (moving && animator != null && !animatorCullingModeChanged)
         {
@@ -153,9 +168,9 @@ public class BipAnimationVisuals : MonoBehaviour
         }
     }
 
-    bool CalibrarEscalaDaCorrida()
+    bool CalibrarPosicaoDaCorrida()
     {
-        runScaleCalibrationFrameCount++;
+        runPositionCalibrationFrameCount++;
         if (TentarObterLimitesMalhaAnimada(
                 animatedRenderers,
                 calibrationMesh,
@@ -163,72 +178,106 @@ public class BipAnimationVisuals : MonoBehaviour
                 out float top))
         {
             accumulatedRunHeight += top - bottom;
-            runScaleSampleCount++;
+            runPositionSampleCount++;
         }
 
-        if (runScaleSampleCount < RunScaleCalibrationSamples &&
-            runScaleCalibrationFrameCount < RunScaleCalibrationMaxFrames)
+        if (runPositionSampleCount < RunPositionCalibrationSamples &&
+            runPositionCalibrationFrameCount < RunPositionCalibrationMaxFrames)
             return false;
 
-        if (!hasHeightReference || runScaleSampleCount == 0)
+        if (!hasHeightReference || runPositionSampleCount == 0)
         {
             Debug.LogError(
-                "BipAnimationVisuals não conseguiu calibrar a altura da corrida; será usada a escala base.",
+                "BipAnimationVisuals não conseguiu calibrar a posição da corrida; será usada a escala base.",
                 this);
-            runScaleFactor = 1f;
         }
         else
         {
-            averageRunHeight = accumulatedRunHeight / runScaleSampleCount;
+            averageRunHeight = accumulatedRunHeight / runPositionSampleCount;
             float scaleFactor = idleReferenceHeight / averageRunHeight;
             if (float.IsNaN(scaleFactor) || float.IsInfinity(scaleFactor) || scaleFactor <= 0f)
             {
-                Debug.LogError("BipAnimationVisuals calculou um fator de escala inválido.", this);
+                Debug.LogError("BipAnimationVisuals calculou um fator de escala inválido; será usada a escala base.", this);
                 runScaleFactor = 1f;
             }
             else
             {
-                runScaleFactor = Mathf.Clamp(scaleFactor, 0.5f, 3f);
+                runScaleFactor = Mathf.Clamp(scaleFactor, 0.5f, MaxRunScaleFactor);
                 if (!Mathf.Approximately(runScaleFactor, scaleFactor))
                 {
                     Debug.LogWarning(
-                        "A calibração da corrida atingiu o limite de escala. Fator calculado=" +
-                        scaleFactor.ToString("F3") + ".",
+                        "A escala da corrida foi limitada para evitar aumentar demais o Bip. " +
+                        "Fator calculado=" + scaleFactor.ToString("F3") +
+                        ", fator aplicado=" + runScaleFactor.ToString("F3") + ".",
                         this);
                 }
             }
         }
 
-        runScaleCalibrated = true;
+        runPositionCalibrated = true;
         RestaurarCullingDoAnimator();
         DefinirRenderers(idleRenderers, false);
         DefinirRenderers(animatedRenderers, true);
         return true;
     }
 
-    void AlinharPesAoChao()
+    void AlinharModeloAnimadoAoChao()
     {
         if (animatedModelRoot == null || !hasHeightReference)
             return;
 
-        Transform lowestFoot = ObterPeMaisBaixo();
-        if (lowestFoot == null)
+        float targetBottom = transform.position.y + idleGroundOffset - RunGroundContactOffset;
+        if (!TentarObterLimitesMalhaAnimada(
+                animatedRenderers,
+                calibrationMesh,
+                out float animatedBottom,
+                out _))
+        {
+            Debug.LogError("BipAnimationVisuals não conseguiu medir a malha animada para alinhá-la ao chão.", this);
             return;
+        }
 
-        float targetFootY = transform.position.y + idleGroundOffset +
-            footGroundOffset * runScaleFactor;
-        lastFootCorrection = targetFootY - lowestFoot.position.y;
-        animatedModelRoot.position += Vector3.up * lastFootCorrection;
+        lastGroundCorrection = Mathf.Min(0f, targetBottom - animatedBottom);
+        animatedModelRoot.position += Vector3.up * lastGroundCorrection;
+        animatedModelRunPosition = animatedModelRoot.localPosition;
+        hasRunPosition = true;
+        if (TentarObterLimitesMalhaAnimada(
+                animatedRenderers,
+                calibrationMesh,
+                out float bottomAfterCorrection,
+                out _))
+        {
+            Debug.Log(
+                "Bip alinhamento inicial: alvo Y=" + targetBottom.ToString("F3") +
+                " m, malha Y=" + bottomAfterCorrection.ToString("F3") +
+                " m, folga=" + (bottomAfterCorrection - targetBottom).ToString("F3") +
+                " m, Bip Y=" + transform.position.y.ToString("F3") +
+                " m, raiz visual Y=" + animatedModelRoot.position.y.ToString("F3") + " m.",
+                this);
+        }
     }
 
-    Transform ObterPeMaisBaixo()
+    void StabilizarPoseVertical()
     {
-        if (leftFoot == null)
-            return rightFoot;
-        if (rightFoot == null)
-            return leftFoot;
+        if (animatedChildTransforms != null)
+        {
+            for (int i = 0; i < animatedChildTransforms.Length; i++)
+            {
+                Transform child = animatedChildTransforms[i];
+                if (child != null && child.localScale != animatedChildBaseScales[i])
+                    child.localScale = animatedChildBaseScales[i];
+            }
+        }
 
-        return leftFoot.position.y <= rightFoot.position.y ? leftFoot : rightFoot;
+        if (hips != null)
+        {
+            Vector3 hipsPosition = hips.localPosition;
+            if (!Mathf.Approximately(hipsPosition.y, hipsBaseLocalY))
+            {
+                hipsPosition.y = hipsBaseLocalY;
+                hips.localPosition = hipsPosition;
+            }
+        }
     }
 
     void OnDestroy()
@@ -252,7 +301,7 @@ public class BipAnimationVisuals : MonoBehaviour
         animatorCullingModeChanged = false;
     }
 
-    static bool TentarObterLimitesMalhaAnimada(
+    bool TentarObterLimitesMalhaAnimada(
         Renderer[] renderers,
         Mesh bakedMesh,
         out float bottom,
@@ -274,15 +323,12 @@ public class BipAnimationVisuals : MonoBehaviour
 
             bakedMesh.Clear();
             skinnedRenderer.BakeMesh(bakedMesh);
-            Bounds bounds = bakedMesh.bounds;
+            bakedVertices.Clear();
+            bakedMesh.GetVertices(bakedVertices);
             Matrix4x4 localToWorld = skinnedRenderer.transform.localToWorldMatrix;
-            for (int corner = 0; corner < 8; corner++)
+            for (int vertex = 0; vertex < bakedVertices.Count; vertex++)
             {
-                Vector3 localPoint = new Vector3(
-                    (corner & 1) == 0 ? bounds.min.x : bounds.max.x,
-                    (corner & 2) == 0 ? bounds.min.y : bounds.max.y,
-                    (corner & 4) == 0 ? bounds.min.z : bounds.max.z);
-                float worldY = localToWorld.MultiplyPoint3x4(localPoint).y;
+                float worldY = localToWorld.MultiplyPoint3x4(bakedVertices[vertex]).y;
                 minY = Mathf.Min(minY, worldY);
                 maxY = Mathf.Max(maxY, worldY);
             }

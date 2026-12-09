@@ -1,11 +1,14 @@
 using UnityEngine;
 using UnityEngine.AI;
+using UnityEngine.InputSystem;
 
 public class BossController : MonoBehaviour, IStunnable
 {
     [Header("Referências")]
     public Animator animator;
     public Health health;
+    public HealthBar bossHealthBar;
+    public GameObject bossNameLabel;
     public NavMeshAgent agent;
     public Transform player;
 
@@ -17,8 +20,8 @@ public class BossController : MonoBehaviour, IStunnable
 
     [Header("Espinhos e dano")]
     public float spikeCooldown = 8f;
-    public int shieldDamage = 20;
-    public int chargeDamage = 30;
+    public int shieldDamage = 25;
+    public int chargeDamage = 40;
 
     [Header("Invocação")]
     public GameObject spikePrefab;
@@ -48,6 +51,16 @@ public class BossController : MonoBehaviour, IStunnable
             animator = GetComponentInChildren<Animator>(true);
         if (health == null)
             health = GetComponent<Health>();
+        if (bossHealthBar != null)
+        {
+            bossHealthBar.hideWhenEmpty = true;
+            bossHealthBar.PrepararPreenchimentoManual();
+            if (health != null)
+                bossHealthBar.SetHealth(health);
+            bossHealthBar.gameObject.SetActive(false);
+        }
+        if (bossNameLabel != null)
+            bossNameLabel.SetActive(false);
         if (agent == null)
             agent = GetComponent<NavMeshAgent>();
         if (player == null)
@@ -86,12 +99,16 @@ public class BossController : MonoBehaviour, IStunnable
     void Update()
     {
 #if UNITY_EDITOR
-        if (Input.GetKeyDown(KeyCode.F1))
-            WakeUp();
-        if (Input.GetKeyDown(KeyCode.F2) && health != null)
-            health.TakeDamage(50);
-        if (Input.GetKeyDown(KeyCode.F3))
-            TryStun();
+        Keyboard keyboard = Keyboard.current;
+        if (keyboard != null)
+        {
+            if (keyboard.f1Key.wasPressedThisFrame)
+                WakeUp();
+            if (keyboard.f2Key.wasPressedThisFrame && health != null)
+                health.TakeDamage(50);
+            if (keyboard.f3Key.wasPressedThisFrame)
+                TryStun();
+        }
 #endif
 
         currentState?.Tick();
@@ -120,6 +137,15 @@ public class BossController : MonoBehaviour, IStunnable
             wakeUp = true;
     }
 
+    public void SetBossHealthBarVisible(bool visible)
+    {
+        bool show = visible && health != null && health.Current > 0;
+        if (bossHealthBar != null)
+            bossHealthBar.gameObject.SetActive(show);
+        if (bossNameLabel != null)
+            bossNameLabel.SetActive(show);
+    }
+
     public void TryStun()
     {
         if (CanBeStunned)
@@ -146,6 +172,12 @@ public class BossController : MonoBehaviour, IStunnable
             playerHealth.TakeDamage(damage);
     }
 
+    public void HitPlayerOnContact(int damage)
+    {
+        if (damage > 0 && player != null && playerHealth != null)
+            playerHealth.TakeDamage(damage);
+    }
+
     internal bool IsCurrentState(IState state)
     {
         return ReferenceEquals(currentState, state);
@@ -163,6 +195,7 @@ public class BossController : MonoBehaviour, IStunnable
     void OnBossDeath()
     {
         CanBeStunned = false;
+        SetBossHealthBarVisible(false);
         ChangeState(new DeathState(this));
     }
 

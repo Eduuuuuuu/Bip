@@ -112,6 +112,9 @@ public static class Aula1Setup
         PlayerMovement movement = selecionado.GetComponent<PlayerMovement>();
         if (movement == null)
             movement = Undo.AddComponent<PlayerMovement>(selecionado);
+        Undo.RecordObject(movement, "Configurar altura do passo do Bip");
+        movement.stepOffset = 0.3f;
+        EditorUtility.SetDirty(movement);
 
         Camera cameraPrincipal = Camera.main;
         if (cameraPrincipal == null)
@@ -979,7 +982,7 @@ public static class Aula1Setup
 
     static void AjustarLuzDirecional()
     {
-        Light[] luzes = Object.FindObjectsByType<Light>(FindObjectsSortMode.None);
+        Light[] luzes = Object.FindObjectsByType<Light>();
         Light luzDirecional = null;
         for (int i = 0; i < luzes.Length; i++)
         {

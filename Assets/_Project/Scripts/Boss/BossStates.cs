@@ -1,8 +1,15 @@
 using UnityEngine;
+using UnityEngine.AI;
 
 public class SleepState : BossState
 {
     public SleepState(BossController boss) : base(boss) { }
+
+    protected override void OnEnter()
+    {
+        if (boss.health != null)
+            boss.health.invulnerable = true;
+    }
 
     protected override void OnTick()
     {
@@ -21,7 +28,13 @@ public class AwakenState : BossState
     protected override void OnEnter()
     {
         if (boss.health != null)
+        {
+            boss.health.Heal(boss.health.maxHealth);
             boss.health.invulnerable = true;
+        }
+        boss.SetBossHealthBarVisible(true);
+        if (boss.bossHealthBar != null && boss.health != null)
+            boss.bossHealthBar.SetHealth(boss.health);
         if (boss.animator != null)
             boss.animator.SetTrigger("Awaken");
         if (boss.agent != null)
@@ -160,10 +173,14 @@ public class ChargeState : BossState
 {
     const float WarningDuration = 1f;
     const float TotalDuration = 1.8f;
-    const float PlayerContactRange = 1f;
+    const float WarningLength = 10f;
+    const float WarningWidth = 2.2f;
 
     readonly int chargeCount;
     Vector3 chargeDirection;
+    GameObject chargeWarning;
+    Collider bossCollider;
+    Collider[] playerColliders;
     bool chargeStarted;
     bool hasHit;
 
@@ -180,6 +197,19 @@ public class ChargeState : BossState
             if (boss.agent.isOnNavMesh)
                 boss.agent.ResetPath();
         }
+
+        bossCollider = boss.GetComponent<Collider>();
+        playerColliders = boss.player != null
+            ? boss.player.GetComponentsInChildren<Collider>(true)
+            : new Collider[0];
+        if (bossCollider == null || playerColliders.Length == 0)
+            Debug.LogError("A investida precisa dos colliders do boss e do Player para detectar contato.", boss);
+
+        boss.FacePlayer();
+        if (boss.animator != null)
+            boss.animator.SetTrigger("Charge");
+        chargeDirection = GetChargeDirection();
+        CreateChargeWarning();
     }
 
     protected override void OnTick()
@@ -187,15 +217,13 @@ public class ChargeState : BossState
         if (!chargeStarted)
         {
             boss.FacePlayer();
+            UpdateChargeWarning();
             if (time < WarningDuration)
                 return;
 
-            chargeDirection = Vector3.ProjectOnPlane(
-                boss.player != null ? boss.player.position - boss.transform.position : boss.transform.forward,
-                Vector3.up).normalized;
-            if (chargeDirection.sqrMagnitude <= 0.001f)
-                chargeDirection = boss.transform.forward;
+            chargeDirection = GetChargeDirection();
             chargeStarted = true;
+            DestroyChargeWarning();
         }
 
         if (time >= TotalDuration)
@@ -214,23 +242,39 @@ public class ChargeState : BossState
 
     protected override void OnExit()
     {
+        DestroyChargeWarning();
         if (boss.agent != null)
             boss.agent.isStopped = false;
     }
 
     void TryHitPlayer()
     {
-        if (hasHit || boss.player == null)
+        if (hasHit || bossCollider == null || playerColliders == null)
             return;
 
-        Vector3 offset = Vector3.ProjectOnPlane(
-            boss.player.position - boss.transform.position,
-            Vector3.up);
-        if (offset.sqrMagnitude > PlayerContactRange * PlayerContactRange)
-            return;
+        for (int i = 0; i < playerColliders.Length; i++)
+        {
+            Collider playerCollider = playerColliders[i];
+            if (playerCollider == null || !playerCollider.enabled ||
+                !playerCollider.gameObject.activeInHierarchy || playerCollider.isTrigger)
+                continue;
 
-        boss.HitPlayer(boss.chargeDamage, PlayerContactRange);
-        hasHit = true;
+            bool touching = Physics.ComputePenetration(
+                bossCollider,
+                bossCollider.transform.position,
+                bossCollider.transform.rotation,
+                playerCollider,
+                playerCollider.transform.position,
+                playerCollider.transform.rotation,
+                out _,
+                out _);
+            if (!touching)
+                continue;
+
+            boss.HitPlayerOnContact(boss.chargeDamage);
+            hasHit = true;
+            return;
+        }
     }
 
     void FinishCharge()
@@ -239,6 +283,66 @@ public class ChargeState : BossState
             Go(new ChargeState(boss, chargeCount - 1));
         else
             Go(new RecoverState(boss));
+    }
+
+    Vector3 GetChargeDirection()
+    {
+        Vector3 direction = Vector3.ProjectOnPlane(
+            boss.player != null ? boss.player.position - boss.transform.position : boss.transform.forward,
+            Vector3.up);
+        return direction.sqrMagnitude > 0.001f
+            ? direction.normalized
+            : boss.transform.forward;
+    }
+
+    void CreateChargeWarning()
+    {
+        Transform warningSource = boss.spikePrefab != null
+            ? boss.spikePrefab.transform.Find("Warning")
+            : null;
+        Renderer sourceRenderer = warningSource != null
+            ? warningSource.GetComponent<Renderer>()
+            : null;
+        if (sourceRenderer == null)
+        {
+            Debug.LogError("A investida precisa do visual Warning do prefab de espinhos.", boss);
+            return;
+        }
+
+        chargeWarning = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        chargeWarning.name = "ChargeWarning";
+        Collider warningCollider = chargeWarning.GetComponent<Collider>();
+        if (warningCollider != null)
+            Object.Destroy(warningCollider);
+        chargeWarning.GetComponent<Renderer>().sharedMaterial = sourceRenderer.sharedMaterial;
+        chargeWarning.transform.localScale = new Vector3(WarningWidth, 0.04f, WarningLength);
+        UpdateChargeWarning();
+    }
+
+    void UpdateChargeWarning()
+    {
+        if (chargeWarning == null)
+            return;
+
+        chargeDirection = GetChargeDirection();
+        Vector3 groundStart = bossCollider != null
+            ? new Vector3(
+                bossCollider.bounds.center.x,
+                bossCollider.bounds.min.y + 0.02f,
+                bossCollider.bounds.center.z)
+            : boss.transform.position + Vector3.up * 0.02f;
+        chargeWarning.transform.SetPositionAndRotation(
+            groundStart + chargeDirection * (WarningLength * 0.5f),
+            Quaternion.LookRotation(chargeDirection, Vector3.up));
+    }
+
+    void DestroyChargeWarning()
+    {
+        if (chargeWarning == null)
+            return;
+
+        Object.Destroy(chargeWarning);
+        chargeWarning = null;
     }
 }
 
@@ -436,6 +540,9 @@ public class SummonState : BossState
             }
         }
 
+        if (!TryGetArenaViewDistance(out float arenaViewDistance))
+            return;
+
         Transform patrolRoute = CreatePatrolRoute();
         int summonedCount = 0;
         for (int i = 0; i < boss.summonPoints.Length; i++)
@@ -459,12 +566,39 @@ public class SummonState : BossState
 
             guardAI.patrolRoute = patrolRoute;
             guardAI.player = boss.player;
+            guardAI.viewDistance = arenaViewDistance;
+            guardAI.viewAngle = 360f;
+
+            Health sentinelHealth = sentinel.GetComponent<Health>();
+            if (sentinelHealth == null)
+                Debug.LogError("O prefab da Sentinela invocada precisa ter Health no objeto raiz.", sentinel);
+            else
+                HealthBarFactory.CreateWorldSpace(sentinel.transform, sentinelHealth, boss.player);
+
             summonedCount++;
         }
 
         boss.Summoned = summonedCount == boss.summonPoints.Length;
         if (!boss.Summoned)
             Debug.LogError("Nem todas as Sentinelas foram criadas.", boss);
+    }
+
+    bool TryGetArenaViewDistance(out float viewDistance)
+    {
+        NavMeshTriangulation navMesh = NavMesh.CalculateTriangulation();
+        if (navMesh.vertices == null || navMesh.vertices.Length == 0)
+        {
+            Debug.LogError("Não foi possível definir a detecção das Sentinelas: a arena não possui NavMesh.", boss);
+            viewDistance = 0f;
+            return false;
+        }
+
+        Bounds arenaBounds = new Bounds(navMesh.vertices[0], Vector3.zero);
+        for (int i = 1; i < navMesh.vertices.Length; i++)
+            arenaBounds.Encapsulate(navMesh.vertices[i]);
+
+        viewDistance = arenaBounds.size.magnitude + 2f;
+        return true;
     }
 
     Transform CreatePatrolRoute()
