@@ -677,7 +677,7 @@ public static class Aula3Setup
         guardAI.agent = agent;
         guardAI.patrolRoute = patrolRoute;
         guardAI.viewDistance = 12f;
-        guardAI.viewAngle = 60f;
+        guardAI.viewAngle = 360f;
         guardAI.eyeHeight = 1.5f;
         guardAI.obstacleMask = Physics.DefaultRaycastLayers;
         int playerLayer = LayerMask.NameToLayer("Player");

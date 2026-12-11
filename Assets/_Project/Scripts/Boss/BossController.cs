@@ -1,9 +1,13 @@
+using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.AI;
 using UnityEngine.InputSystem;
 
 public class BossController : MonoBehaviour, IStunnable
 {
+    const string BossGateObjectName = "Portao_Corredor_Boss";
+    const float MinimumWakeUpDistance = 16f;
+
     [Header("Referências")]
     public Animator animator;
     public Health health;
@@ -12,10 +16,13 @@ public class BossController : MonoBehaviour, IStunnable
     public NavMeshAgent agent;
     public Transform player;
 
+    [Header("Movimento")]
+    public float chaseSpeed = 4.2f;
+
     [Header("Escudo e investida")]
     public float shieldRange = 4f;
     public float chargeRange = 10f;
-    public float chargeSpeed = 14f;
+    public float chargeSpeed = 16f;
     public float chargeCooldown = 6f;
 
     [Header("Espinhos e dano")]
@@ -30,7 +37,7 @@ public class BossController : MonoBehaviour, IStunnable
     public Transform[] summonPoints;
 
     [Header("Despertar")]
-    public bool wakeUp;
+    public float wakeUpDistance = MinimumWakeUpDistance;
     public float awakenTime = 2f;
 
     public int Phase { get; private set; } = 1;
@@ -41,8 +48,13 @@ public class BossController : MonoBehaviour, IStunnable
 
     IState currentState;
     Health playerHealth;
+    readonly List<Health> summonedSentinels = new List<Health>();
+    bool guardingSummonedSentinels;
+
     void Awake()
     {
+        wakeUpDistance = Mathf.Max(MinimumWakeUpDistance, wakeUpDistance);
+
         EnemyDeath genericDeath = GetComponent<EnemyDeath>();
         if (genericDeath != null)
             genericDeath.enabled = false;
@@ -63,6 +75,8 @@ public class BossController : MonoBehaviour, IStunnable
             bossNameLabel.SetActive(false);
         if (agent == null)
             agent = GetComponent<NavMeshAgent>();
+        if (agent != null)
+            agent.speed = chaseSpeed;
         if (player == null)
         {
             GameObject playerObject = GameObject.FindGameObjectWithTag("Player");
@@ -74,6 +88,7 @@ public class BossController : MonoBehaviour, IStunnable
         if (health == null)
             Debug.LogError("BossController precisa de um componente Health.", this);
 
+        GarantirControladorDoPortao();
         ChangeState(new SleepState(this));
     }
 
@@ -102,8 +117,6 @@ public class BossController : MonoBehaviour, IStunnable
         Keyboard keyboard = Keyboard.current;
         if (keyboard != null)
         {
-            if (keyboard.f1Key.wasPressedThisFrame)
-                WakeUp();
             if (keyboard.f2Key.wasPressedThisFrame && health != null)
                 health.TakeDamage(50);
             if (keyboard.f3Key.wasPressedThisFrame)
@@ -111,6 +124,7 @@ public class BossController : MonoBehaviour, IStunnable
         }
 #endif
 
+        UpdateSummonedSentinelGuard();
         currentState?.Tick();
     }
 
@@ -131,10 +145,38 @@ public class BossController : MonoBehaviour, IStunnable
         currentState.Enter();
     }
 
-    public void WakeUp()
+    public bool IsPlayerWithinWakeUpDistance()
     {
-        if (currentState is SleepState)
-            wakeUp = true;
+        if (player == null)
+            return false;
+
+        Vector3 offset = Vector3.ProjectOnPlane(player.position - transform.position, Vector3.up);
+        float distance = Mathf.Max(0f, wakeUpDistance);
+        return offset.sqrMagnitude <= distance * distance;
+    }
+
+    void GarantirControladorDoPortao()
+    {
+        GameObject gate = GameObject.Find(BossGateObjectName);
+        if (gate != null && gate.GetComponent<BossGateController>() == null)
+            gate.AddComponent<BossGateController>();
+    }
+
+    public void RegisterSummonedSentinel(Health sentinelHealth)
+    {
+        if (sentinelHealth == null)
+        {
+            Debug.LogError("Não é possível registrar uma Sentinela sem Health.", this);
+            return;
+        }
+
+        if (summonedSentinels.Contains(sentinelHealth))
+            return;
+
+        summonedSentinels.Add(sentinelHealth);
+        guardingSummonedSentinels = true;
+        if (health != null)
+            health.invulnerable = true;
     }
 
     public void SetBossHealthBarVisible(bool visible)
@@ -199,6 +241,23 @@ public class BossController : MonoBehaviour, IStunnable
         ChangeState(new DeathState(this));
     }
 
+    void UpdateSummonedSentinelGuard()
+    {
+        if (!guardingSummonedSentinels)
+            return;
+
+        for (int i = 0; i < summonedSentinels.Count; i++)
+        {
+            Health sentinel = summonedSentinels[i];
+            if (sentinel != null && sentinel.gameObject.activeInHierarchy && sentinel.Current > 0)
+                return;
+        }
+
+        guardingSummonedSentinels = false;
+        if (health != null)
+            health.invulnerable = false;
+    }
+
     void ResolvePlayerHealth()
     {
         if (player == null)
@@ -216,6 +275,7 @@ public class BossController : MonoBehaviour, IStunnable
 
     void OnValidate()
     {
+        chaseSpeed = Mathf.Max(0f, chaseSpeed);
         shieldRange = Mathf.Max(0f, shieldRange);
         chargeRange = Mathf.Max(0f, chargeRange);
         chargeSpeed = Mathf.Max(0f, chargeSpeed);
@@ -223,6 +283,7 @@ public class BossController : MonoBehaviour, IStunnable
         spikeCooldown = Mathf.Max(0f, spikeCooldown);
         shieldDamage = Mathf.Max(0, shieldDamage);
         chargeDamage = Mathf.Max(0, chargeDamage);
+        wakeUpDistance = Mathf.Max(MinimumWakeUpDistance, wakeUpDistance);
         awakenTime = Mathf.Max(0f, awakenTime);
     }
 }

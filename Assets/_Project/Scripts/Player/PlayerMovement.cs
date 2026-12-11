@@ -36,6 +36,9 @@ public class PlayerMovement : MonoBehaviour
             return;
         }
 
+        if (GetComponent<PlayerGameOver>() == null)
+            gameObject.AddComponent<PlayerGameOver>();
+
         float configuredStepOffset = stepOffset > 0f ? stepOffset : DefaultStepOffset;
         controller.stepOffset = Mathf.Min(configuredStepOffset, Mathf.Max(0f, controller.height * 0.5f));
         controller.skinWidth = Mathf.Max(0.01f, skinWidth);

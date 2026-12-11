@@ -13,10 +13,9 @@ public class SleepState : BossState
 
     protected override void OnTick()
     {
-        if (!boss.wakeUp)
+        if (!boss.IsPlayerWithinWakeUpDistance())
             return;
 
-        boss.wakeUp = false;
         Go(new AwakenState(boss));
     }
 }
@@ -573,7 +572,10 @@ public class SummonState : BossState
             if (sentinelHealth == null)
                 Debug.LogError("O prefab da Sentinela invocada precisa ter Health no objeto raiz.", sentinel);
             else
+            {
                 HealthBarFactory.CreateWorldSpace(sentinel.transform, sentinelHealth, boss.player);
+                boss.RegisterSummonedSentinel(sentinelHealth);
+            }
 
             summonedCount++;
         }
@@ -617,6 +619,8 @@ public class SummonState : BossState
 
 public class DeathState : BossState
 {
+    const float ExplosionLifetime = 2f;
+
     public DeathState(BossController boss) : base(boss) { }
 
     protected override void OnEnter()
@@ -628,19 +632,114 @@ public class DeathState : BossState
                 boss.agent.ResetPath();
         }
 
-        if (boss.animator != null)
-            boss.animator.SetTrigger("Death");
-
         QuestFlags.BossDefeated = true;
         if (boss.corePrefab == null)
-        {
             Debug.LogError("BossController precisa de um prefab para o núcleo.", boss);
-            return;
+        else
+        {
+            GameObject core = Object.Instantiate(
+                boss.corePrefab,
+                boss.transform.position + Vector3.up,
+                boss.transform.rotation);
+            if (core.GetComponent<CoreInteraction>() == null)
+                core.AddComponent<CoreInteraction>();
         }
 
-        Object.Instantiate(
-            boss.corePrefab,
-            boss.transform.position + Vector3.up,
-            boss.transform.rotation);
+        CriarExplosao();
+        Object.Destroy(boss.gameObject);
+    }
+
+    void CriarExplosao()
+    {
+        Renderer[] renderers = boss.GetComponentsInChildren<Renderer>(true);
+        Bounds bounds = new Bounds(boss.transform.position, Vector3.one);
+        bool hasBounds = false;
+        for (int i = 0; i < renderers.Length; i++)
+        {
+            if (renderers[i] == null)
+                continue;
+
+            if (!hasBounds)
+            {
+                bounds = renderers[i].bounds;
+                hasBounds = true;
+            }
+            else
+            {
+                bounds.Encapsulate(renderers[i].bounds);
+            }
+        }
+
+        GameObject effectObject = new GameObject("BossDeathExplosion");
+        effectObject.transform.position = bounds.center;
+
+        ParticleSystem particles = effectObject.AddComponent<ParticleSystem>();
+        particles.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+
+        float scale = Mathf.Max(1f, bounds.extents.magnitude * 0.6f);
+        ParticleSystem.MainModule main = particles.main;
+        main.loop = false;
+        main.playOnAwake = false;
+        main.duration = 0.15f;
+        main.startLifetime = new ParticleSystem.MinMaxCurve(0.7f, 1.3f);
+        main.startSpeed = new ParticleSystem.MinMaxCurve(3f * scale, 6f * scale);
+        main.startSize = new ParticleSystem.MinMaxCurve(0.25f * scale, 0.65f * scale);
+        main.startColor = new ParticleSystem.MinMaxGradient(
+            new Color(1f, 0.9f, 0.3f),
+            new Color(1f, 0.12f, 0.025f));
+        main.simulationSpace = ParticleSystemSimulationSpace.World;
+        main.maxParticles = 64;
+
+        ParticleSystem.EmissionModule emission = particles.emission;
+        emission.rateOverTime = 0f;
+        emission.SetBursts(new[]
+        {
+            new ParticleSystem.Burst(0f, 48)
+        });
+
+        ParticleSystem.ShapeModule shape = particles.shape;
+        shape.shapeType = ParticleSystemShapeType.Sphere;
+        shape.radius = 0.35f * scale;
+        shape.radiusThickness = 0f;
+        shape.randomDirectionAmount = 0.35f;
+
+        ParticleSystem.ColorOverLifetimeModule colorOverLifetime = particles.colorOverLifetime;
+        colorOverLifetime.enabled = true;
+        Gradient gradient = new Gradient();
+        gradient.SetKeys(
+            new[]
+            {
+                new GradientColorKey(new Color(1f, 0.9f, 0.3f), 0f),
+                new GradientColorKey(new Color(1f, 0.12f, 0.025f), 1f)
+            },
+            new[]
+            {
+                new GradientAlphaKey(1f, 0f),
+                new GradientAlphaKey(0f, 1f)
+            });
+        colorOverLifetime.color = new ParticleSystem.MinMaxGradient(gradient);
+
+        ParticleSystemRenderer particleRenderer = particles.GetComponent<ParticleSystemRenderer>();
+        particleRenderer.renderMode = ParticleSystemRenderMode.Billboard;
+        particleRenderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+
+        Shader particleShader = Shader.Find("Universal Render Pipeline/Particles/Unlit");
+        if (particleShader == null)
+            particleShader = Shader.Find("Particles/Standard Unlit");
+        if (particleShader == null)
+            Debug.LogError("Não foi encontrado um shader compatível com a explosão do boss.", boss);
+        else
+        {
+            Material explosionMaterial = new Material(particleShader);
+            if (explosionMaterial.HasProperty("_BaseColor"))
+                explosionMaterial.SetColor("_BaseColor", Color.white);
+            if (explosionMaterial.HasProperty("_Color"))
+                explosionMaterial.SetColor("_Color", Color.white);
+            particleRenderer.sharedMaterial = explosionMaterial;
+            Object.Destroy(explosionMaterial, ExplosionLifetime);
+        }
+
+        particles.Play();
+        Object.Destroy(effectObject, ExplosionLifetime);
     }
 }

@@ -58,6 +58,10 @@ public class GuardAI : MonoBehaviour
 
     void Start()
     {
+        if (name == "Sentinela_A" || name == "Sentinela_B" ||
+            name == "Sentinela_C" || name == "Sentinela_D")
+            viewAngle = 360f;
+
         if (agent == null)
             agent = GetComponent<NavMeshAgent>();
         if (agent == null)

@@ -117,7 +117,7 @@ public static class Aula4Setup
         if (agent == null)
             agent = Undo.AddComponent<NavMeshAgent>(boss);
         Undo.RecordObject(agent, "Configurar NavMeshAgent do boss");
-        agent.speed = 3.5f;
+        agent.speed = 4.2f;
         agent.enabled = true;
         EditorUtility.SetDirty(agent);
 
@@ -142,6 +142,7 @@ public static class Aula4Setup
         bossController.health = health;
         bossController.shieldDamage = 25;
         bossController.chargeDamage = 40;
+        bossController.wakeUpDistance = 16f;
         bossController.agent = agent;
         bossController.player = player.transform;
         bossController.spikePrefab = spikePrefab;

@@ -1,3 +1,4 @@
+using System;
 using TMPro;
 using UnityEngine;
 using UnityEngine.InputSystem;
@@ -5,6 +6,7 @@ using UnityEngine.InputSystem;
 public class DialogueUI : MonoBehaviour
 {
     public static DialogueUI Instance { get; private set; }
+    public static event Action<DialogueData> DialogueCompleted;
 
     [Header("Referências")]
     public GameObject dialoguePanel;
@@ -154,7 +156,12 @@ public class DialogueUI : MonoBehaviour
         if (playerMovement != null)
             playerMovement.enabled = true;
 
-        if (dialogueCompleted && dialogue != null && dialogue.unlocksLightPulse)
-            QuestFlags.HasLightPulse = true;
+        if (dialogueCompleted && dialogue != null)
+        {
+            if (dialogue.unlocksLightPulse)
+                QuestFlags.HasLightPulse = true;
+
+            DialogueCompleted?.Invoke(dialogue);
+        }
     }
 }
