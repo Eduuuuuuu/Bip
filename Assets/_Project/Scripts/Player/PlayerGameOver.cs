@@ -11,7 +11,10 @@ public class PlayerGameOver : MonoBehaviour
     GameObject uiRoot;
     GameObject gameOverPanel;
     Button restartButton;
+    Button mainMenuButton;
     bool gameOver;
+
+    public bool IsGameOver => gameOver;
 
     void Awake()
     {
@@ -166,6 +169,28 @@ public class PlayerGameOver : MonoBehaviour
             Vector2.zero,
             Vector2.zero,
             34f);
+
+        GameObject menuButtonObject = CriarPainel(
+            gameOverPanel.transform,
+            "MainMenuButton",
+            new Vector2(0.5f, 0.5f),
+            new Vector2(0.5f, 0.5f),
+            new Vector2(0f, -170f),
+            new Vector2(360f, 88f),
+            new Color(0.28f, 0.025f, 0.035f, 1f));
+        mainMenuButton = menuButtonObject.AddComponent<Button>();
+        mainMenuButton.targetGraphic = menuButtonObject.GetComponent<Image>();
+        mainMenuButton.onClick.AddListener(MainMenuController.LoadMainMenu);
+
+        CriarTexto(
+            menuButtonObject.transform,
+            "MainMenuLabel",
+            "MENU INICIAL",
+            Vector2.zero,
+            Vector2.one,
+            Vector2.zero,
+            Vector2.zero,
+            30f);
     }
 
     GameObject CriarPainel(

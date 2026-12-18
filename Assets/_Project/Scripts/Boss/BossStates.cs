@@ -54,17 +54,28 @@ public class AwakenState : BossState
 public class ChaseState : BossState
 {
     const float DestinationUpdateDistance = 0.5f;
+    const float ShieldAttackInterval = 1.4f;
 
-    Vector3 lastDestination;
-    bool hasDestination;
+    Vector3 lastPlayerPosition;
+    bool hasPathAttempt;
+    bool warnedIncompletePath;
+    float nextShieldAttackTime;
+    readonly NavMeshPath chasePath = new NavMeshPath();
 
     public ChaseState(BossController boss) : base(boss) { }
 
     protected override void OnEnter()
     {
         if (boss.agent != null)
+        {
             boss.agent.isStopped = false;
-        hasDestination = false;
+            boss.agent.stoppingDistance = Mathf.Min(
+                1.5f,
+                Mathf.Max(0.5f, boss.shieldRange * 0.35f));
+        }
+        nextShieldAttackTime = Time.time;
+        hasPathAttempt = false;
+        warnedIncompletePath = false;
     }
 
     protected override void OnTick()
@@ -79,10 +90,12 @@ public class ChaseState : BossState
             boss.player.position - boss.transform.position,
             Vector3.up).magnitude;
 
-        if (distance <= boss.shieldRange)
+        if (distance <= boss.shieldRange && Time.time >= nextShieldAttackTime)
         {
-            Go(new ShieldBashState(boss));
-            return;
+            boss.HitPlayer(boss.shieldDamage, boss.shieldRange + 0.5f);
+            if (boss.animator != null)
+                boss.animator.SetTrigger("Strike");
+            nextShieldAttackTime = Time.time + ShieldAttackInterval;
         }
 
         if (boss.Phase == 2 && !boss.Summoned)
@@ -110,27 +123,75 @@ public class ChaseState : BossState
         if (boss.agent == null || !boss.agent.isOnNavMesh)
             return;
 
-        Vector3 destination = boss.player.position;
-        if (hasDestination &&
-            (destination - lastDestination).sqrMagnitude <
+        Vector3 playerPosition = boss.player.position;
+        if (hasPathAttempt &&
+            (playerPosition - lastPlayerPosition).sqrMagnitude <
             DestinationUpdateDistance * DestinationUpdateDistance)
             return;
 
-        if (boss.agent.SetDestination(destination))
+        if (!NavMesh.SamplePosition(
+            playerPosition,
+            out NavMeshHit hit,
+            2f,
+            boss.agent.areaMask))
         {
-            lastDestination = destination;
-            hasDestination = true;
+            if (!warnedIncompletePath)
+            {
+                Debug.LogWarning(
+                    $"Player sem ponto de NavMesh em até 2 m. Player={playerPosition}, boss={boss.agent.nextPosition}, tipo={boss.agent.agentTypeID}, áreas={boss.agent.areaMask}.",
+                    boss);
+                warnedIncompletePath = true;
+            }
+
+            RecordPathAttempt(playerPosition);
+            return;
         }
+
+        Vector3 destination = hit.position;
+
+        bool pathCalculated = boss.agent.CalculatePath(destination, chasePath);
+        if (!pathCalculated || chasePath.status != NavMeshPathStatus.PathComplete)
+        {
+            if (!warnedIncompletePath)
+            {
+                Debug.LogWarning(
+                    $"NavMesh do boss não encontrou caminho completo até o Player ({chasePath.status}). Player={playerPosition}, destino={destination}, boss={boss.agent.nextPosition}, tipo={boss.agent.agentTypeID}, áreas={boss.agent.areaMask}.",
+                    boss);
+                warnedIncompletePath = true;
+            }
+
+            RecordPathAttempt(playerPosition);
+            return;
+        }
+
+        warnedIncompletePath = false;
+        if (!boss.agent.SetDestination(destination))
+        {
+            RecordPathAttempt(playerPosition);
+            return;
+        }
+
+        RecordPathAttempt(playerPosition);
+    }
+
+    void RecordPathAttempt(Vector3 playerPosition)
+    {
+        lastPlayerPosition = playerPosition;
+        hasPathAttempt = true;
     }
 }
 
 public class ShieldBashState : BossState
 {
-    const float HitTime = 0.6f;
+    const float HitTime = 0.35f;
     const float Duration = 1.4f;
     const float HitRange = 4.5f;
+    const float LungeSpeed = 8f;
+    const float LungeStopDistance = 1f;
+    const float MaximumLungeDistance = 1.5f;
 
     bool hasHit;
+    float lungeDistanceRemaining;
 
     public ShieldBashState(BossController boss) : base(boss) { }
 
@@ -141,7 +202,17 @@ public class ShieldBashState : BossState
             boss.agent.isStopped = true;
             if (boss.agent.isOnNavMesh)
                 boss.agent.ResetPath();
+            boss.agent.isStopped = false;
         }
+
+        float distance = boss.player != null
+            ? Vector3.ProjectOnPlane(
+                boss.player.position - boss.transform.position,
+                Vector3.up).magnitude
+            : 0f;
+        lungeDistanceRemaining = Mathf.Min(
+            MaximumLungeDistance,
+            Mathf.Max(0f, distance - LungeStopDistance));
 
         if (boss.animator != null)
             boss.animator.SetTrigger("Strike");
@@ -150,6 +221,7 @@ public class ShieldBashState : BossState
     protected override void OnTick()
     {
         boss.FacePlayer();
+        AdvanceTowardPlayer();
 
         if (!hasHit && time >= HitTime)
         {
@@ -165,6 +237,44 @@ public class ShieldBashState : BossState
     {
         if (boss.agent != null)
             boss.agent.isStopped = false;
+    }
+
+    void AdvanceTowardPlayer()
+    {
+        if (time >= HitTime || lungeDistanceRemaining <= 0.001f ||
+            boss.player == null || boss.agent == null || !boss.agent.isOnNavMesh)
+            return;
+
+        Vector3 direction = Vector3.ProjectOnPlane(
+            boss.player.position - boss.transform.position,
+            Vector3.up);
+        if (direction.sqrMagnitude <= 0.001f)
+            return;
+        direction.Normalize();
+
+        float stepDistance = Mathf.Min(
+            LungeSpeed * Time.deltaTime,
+            lungeDistanceRemaining);
+        Vector3 currentPosition = boss.agent.nextPosition;
+        Vector3 destination = currentPosition + direction * stepDistance;
+        Vector3 movement = destination - currentPosition;
+        if (NavMesh.Raycast(
+            currentPosition,
+            destination,
+            out NavMeshHit hit,
+            boss.agent.areaMask))
+            movement = hit.position - currentPosition;
+
+        if (movement.sqrMagnitude <= 0.0001f)
+        {
+            lungeDistanceRemaining = 0f;
+            return;
+        }
+
+        boss.agent.Move(movement);
+        lungeDistanceRemaining = Mathf.Max(
+            0f,
+            lungeDistanceRemaining - movement.magnitude);
     }
 }
 
@@ -182,6 +292,7 @@ public class ChargeState : BossState
     Collider[] playerColliders;
     bool chargeStarted;
     bool hasHit;
+    float chargeDistanceRemaining;
 
     public ChargeState(BossController boss, int chargeCount) : base(boss)
     {
@@ -195,6 +306,7 @@ public class ChargeState : BossState
             boss.agent.isStopped = true;
             if (boss.agent.isOnNavMesh)
                 boss.agent.ResetPath();
+            boss.agent.isStopped = false;
         }
 
         bossCollider = boss.GetComponent<Collider>();
@@ -222,6 +334,8 @@ public class ChargeState : BossState
 
             chargeDirection = GetChargeDirection();
             chargeStarted = true;
+            boss.transform.rotation = Quaternion.LookRotation(chargeDirection, Vector3.up);
+            chargeDistanceRemaining = GetChargeDistance();
             DestroyChargeWarning();
         }
 
@@ -232,11 +346,48 @@ public class ChargeState : BossState
         }
 
         TryHitPlayer();
+        if (hasHit)
+        {
+            FinishCharge();
+            return;
+        }
 
-        if (boss.agent != null && boss.agent.isOnNavMesh)
-            boss.agent.Move(chargeDirection * boss.chargeSpeed * Time.deltaTime);
+        if (boss.agent == null || !boss.agent.isOnNavMesh)
+        {
+            FinishCharge();
+            return;
+        }
 
+        float stepDistance = Mathf.Min(
+            Mathf.Max(0f, boss.chargeSpeed) * Time.deltaTime,
+            chargeDistanceRemaining);
+        if (stepDistance <= 0.001f)
+        {
+            FinishCharge();
+            return;
+        }
+
+        Vector3 currentPosition = boss.agent.nextPosition;
+        Vector3 destination = currentPosition + chargeDirection * stepDistance;
+        Vector3 movement = destination - currentPosition;
+        if (NavMesh.Raycast(
+            currentPosition,
+            destination,
+            out NavMeshHit hit,
+            boss.agent.areaMask))
+            movement = hit.position - currentPosition;
+
+        if (movement.sqrMagnitude <= 0.0001f)
+        {
+            FinishCharge();
+            return;
+        }
+
+        boss.agent.Move(movement);
+        chargeDistanceRemaining = Mathf.Max(0f, chargeDistanceRemaining - movement.magnitude);
         TryHitPlayer();
+        if (hasHit || chargeDistanceRemaining <= 0.001f)
+            FinishCharge();
     }
 
     protected override void OnExit()
@@ -292,6 +443,37 @@ public class ChargeState : BossState
         return direction.sqrMagnitude > 0.001f
             ? direction.normalized
             : boss.transform.forward;
+    }
+
+    float GetChargeDistance()
+    {
+        if (boss.player == null)
+            return 0f;
+
+        float distance = Vector3.ProjectOnPlane(
+            boss.player.position - boss.transform.position,
+            Vector3.up).magnitude;
+        float playerRadius = 0f;
+        if (playerColliders != null)
+        {
+            for (int i = 0; i < playerColliders.Length; i++)
+            {
+                Collider playerCollider = playerColliders[i];
+                if (playerCollider == null || !playerCollider.enabled ||
+                    !playerCollider.gameObject.activeInHierarchy || playerCollider.isTrigger)
+                    continue;
+
+                playerRadius = Mathf.Max(
+                    playerRadius,
+                    Mathf.Max(playerCollider.bounds.extents.x, playerCollider.bounds.extents.z));
+            }
+        }
+
+        float bossRadius = bossCollider != null
+            ? Mathf.Max(bossCollider.bounds.extents.x, bossCollider.bounds.extents.z)
+            : 0.5f;
+        float stopDistance = Mathf.Max(0.5f, (bossRadius + playerRadius) * 0.85f);
+        return Mathf.Max(0f, distance - stopDistance);
     }
 
     void CreateChargeWarning()

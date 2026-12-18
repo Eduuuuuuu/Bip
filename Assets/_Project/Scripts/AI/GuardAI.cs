@@ -46,6 +46,8 @@ public class GuardAI : MonoBehaviour
 
     Transform[] waypoints;
     int currentWaypointIndex;
+    float patrolStoppingDistance;
+    Vector3 chaseOffset;
     Vector3 lastSeenPosition;
     Vector3 lastDestination;
     float suspiciousVisibleSince;
@@ -129,6 +131,7 @@ public class GuardAI : MonoBehaviour
             return;
         }
 
+        patrolStoppingDistance = agent.stoppingDistance;
         agent.updateRotation = false;
         currentWaypointIndex = 0;
         ChangeState(GuardState.Patrol);
@@ -229,7 +232,8 @@ public class GuardAI : MonoBehaviour
             }
         }
 
-        MoveTo(lastSeenPosition);
+        Vector3 targetPosition = seesPlayer ? player.position : lastSeenPosition;
+        MoveTo(GetChaseDestination(targetPosition));
         Face(lastSeenPosition);
     }
 
@@ -282,6 +286,7 @@ public class GuardAI : MonoBehaviour
             case GuardState.Patrol:
                 agent.isStopped = false;
                 agent.speed = patrolSpeed;
+                agent.stoppingDistance = patrolStoppingDistance;
                 MoveTo(waypoints[currentWaypointIndex].position);
                 break;
             case GuardState.Suspicious:
@@ -290,11 +295,24 @@ public class GuardAI : MonoBehaviour
                 suspiciousLostSince = -1f;
                 break;
             case GuardState.Chase:
+            {
                 agent.isStopped = false;
                 agent.speed = chaseSpeed;
+                agent.stoppingDistance = 0.1f;
                 chaseLostSince = -1f;
-                MoveTo(lastSeenPosition);
+                Vector3 approachDirection = Vector3.ProjectOnPlane(
+                    transform.position - player.position,
+                    Vector3.up);
+                if (approachDirection.sqrMagnitude < 0.001f)
+                    approachDirection = -Vector3.ProjectOnPlane(player.forward, Vector3.up);
+                if (approachDirection.sqrMagnitude < 0.001f)
+                    approachDirection = -transform.forward;
+
+                float approachDistance = Mathf.Min(1.25f, Mathf.Max(0.5f, attackEnterRange * 0.65f));
+                chaseOffset = approachDirection.normalized * approachDistance;
+                MoveTo(GetChaseDestination(lastSeenPosition));
                 break;
+            }
             case GuardState.Attack:
                 agent.isStopped = true;
                 nextAttackTime = Time.time;
@@ -302,6 +320,7 @@ public class GuardAI : MonoBehaviour
             case GuardState.Return:
                 agent.isStopped = false;
                 agent.speed = patrolSpeed;
+                agent.stoppingDistance = patrolStoppingDistance;
                 MoveTo(waypoints[currentWaypointIndex].position);
                 break;
         }
@@ -336,6 +355,19 @@ public class GuardAI : MonoBehaviour
         }
 
         return true;
+    }
+
+    Vector3 GetChaseDestination(Vector3 targetPosition)
+    {
+        Vector3 destination = targetPosition + chaseOffset;
+        if (NavMesh.SamplePosition(
+            destination,
+            out NavMeshHit hit,
+            Mathf.Max(1f, attackEnterRange),
+            agent.areaMask))
+            return hit.position;
+
+        return targetPosition;
     }
 
     void ExcludePlayerLayersFromObstacleMask()

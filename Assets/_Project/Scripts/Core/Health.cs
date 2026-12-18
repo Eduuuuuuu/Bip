@@ -44,7 +44,13 @@ public class Health : MonoBehaviour
         if (invulnerable || isDead || damage <= 0)
             return;
 
-        int adjustedDamage = Mathf.RoundToInt(damage * damageMultiplier);
+        float scaledDamage = damage * damageMultiplier;
+        if (float.IsNaN(scaledDamage) || scaledDamage <= 0f)
+            return;
+
+        int adjustedDamage = scaledDamage >= Current
+            ? Current
+            : Mathf.RoundToInt(scaledDamage);
         if (adjustedDamage <= 0)
             return;
 
@@ -75,7 +81,10 @@ public class Health : MonoBehaviour
             return;
 
         int previous = Current;
-        Current = Mathf.Min(maxHealth, Current + amount);
+        int missingHealth = maxHealth - Current;
+        Current = missingHealth <= 0
+            ? maxHealth
+            : Current + Mathf.Min(amount, missingHealth);
         if (Current > 0)
             isDead = false;
         if (Current != previous)

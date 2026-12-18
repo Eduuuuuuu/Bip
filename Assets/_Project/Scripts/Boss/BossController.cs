@@ -61,6 +61,8 @@ public class BossController : MonoBehaviour, IStunnable
 
         if (animator == null)
             animator = GetComponentInChildren<Animator>(true);
+        if (animator != null)
+            animator.applyRootMotion = false;
         if (health == null)
             health = GetComponent<Health>();
         if (bossHealthBar != null)
@@ -76,7 +78,10 @@ public class BossController : MonoBehaviour, IStunnable
         if (agent == null)
             agent = GetComponent<NavMeshAgent>();
         if (agent != null)
+        {
             agent.speed = chaseSpeed;
+            agent.updateRotation = false;
+        }
         if (player == null)
         {
             GameObject playerObject = GameObject.FindGameObjectWithTag("Player");

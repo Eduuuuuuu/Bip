@@ -1,7 +1,8 @@
-using System.Collections;
 using TMPro;
 using UnityEngine;
+using UnityEngine.EventSystems;
 using UnityEngine.InputSystem;
+using UnityEngine.InputSystem.UI;
 using UnityEngine.UI;
 
 public class CoreInteraction : MonoBehaviour
@@ -14,9 +15,12 @@ public class CoreInteraction : MonoBehaviour
     GameObject uiRoot;
     GameObject promptPanel;
     GameObject victoryPanel;
+    Button mainMenuButton;
     bool enabledInteractAction;
     bool gameEnded;
     bool warnedMissingPlayer;
+
+    public bool GameEnded => gameEnded;
 
     void Awake()
     {
@@ -106,6 +110,9 @@ public class CoreInteraction : MonoBehaviour
         SetPromptVisible(false);
         if (victoryPanel != null)
             victoryPanel.SetActive(true);
+        GarantirEventSystem();
+        if (mainMenuButton != null)
+            mainMenuButton.Select();
 
         if (player != null)
         {
@@ -130,17 +137,6 @@ public class CoreInteraction : MonoBehaviour
         for (int i = 0; i < colliders.Length; i++)
             colliders[i].enabled = false;
 
-        StartCoroutine(FecharJogoDepoisDaVitoria());
-    }
-
-    IEnumerator FecharJogoDepoisDaVitoria()
-    {
-        yield return new WaitForSecondsRealtime(3f);
-#if UNITY_EDITOR
-        UnityEditor.EditorApplication.isPlaying = false;
-#else
-        Application.Quit();
-#endif
     }
 
     void CriarInterface()
@@ -173,11 +169,29 @@ public class CoreInteraction : MonoBehaviour
         victoryPanel = CriarPainel(
             canvasRect,
             "CoreVictoryPanel",
-            new Vector2(760f, 230f),
+            new Vector2(760f, 340f),
             new Vector2(0.5f, 0.5f),
             Vector2.zero,
             new Color(0.02f, 0.02f, 0.035f, 0.94f));
         CriarTexto(victoryPanel.transform, "NÚCLEO COLETADO\nVITÓRIA!", 54f);
+        RectTransform victoryTextRect =
+            victoryPanel.transform.Find("Text").GetComponent<RectTransform>();
+        victoryTextRect.offsetMin = new Vector2(16f, 90f);
+
+        GameObject menuButtonObject = CriarPainel(
+            victoryPanel.transform,
+            "MainMenuButton",
+            new Vector2(360f, 72f),
+            new Vector2(0.5f, 0f),
+            new Vector2(0f, 28f),
+            new Color(0.55f, 0.035f, 0.045f, 1f));
+        Image menuButtonImage = menuButtonObject.GetComponent<Image>();
+        menuButtonImage.raycastTarget = true;
+        mainMenuButton = menuButtonObject.AddComponent<Button>();
+        mainMenuButton.targetGraphic = menuButtonImage;
+        mainMenuButton.onClick.AddListener(MainMenuController.LoadMainMenu);
+        CriarTexto(menuButtonObject.transform, "MENU INICIAL", 30f);
+
         victoryPanel.SetActive(false);
         promptPanel.SetActive(false);
     }
@@ -235,6 +249,28 @@ public class CoreInteraction : MonoBehaviour
         text.alignment = TextAlignmentOptions.Center;
         text.color = Color.white;
         text.raycastTarget = false;
+    }
+
+    void GarantirEventSystem()
+    {
+        EventSystem eventSystem = EventSystem.current;
+        if (eventSystem == null)
+        {
+            GameObject eventSystemObject = new GameObject("EventSystem", typeof(EventSystem));
+            eventSystem = eventSystemObject.GetComponent<EventSystem>();
+        }
+
+        eventSystem.enabled = true;
+        StandaloneInputModule legacyModule =
+            eventSystem.GetComponent<StandaloneInputModule>();
+        if (legacyModule != null)
+            legacyModule.enabled = false;
+
+        InputSystemUIInputModule inputModule =
+            eventSystem.GetComponent<InputSystemUIInputModule>();
+        if (inputModule == null)
+            inputModule = eventSystem.gameObject.AddComponent<InputSystemUIInputModule>();
+        inputModule.enabled = true;
     }
 
     void SetPromptVisible(bool visible)

@@ -85,6 +85,9 @@ public class PlayerCameraFollow : MonoBehaviour
 
     void Update()
     {
+        if (Time.timeScale <= 0f)
+            return;
+
         if (toggleAimAction != null &&
             toggleAimAction.WasPressedThisFrame() &&
             QuestFlags.HasLightPulse)
@@ -92,16 +95,6 @@ public class PlayerCameraFollow : MonoBehaviour
             AimLocked = !AimLocked;
             if (AimLocked)
                 yaw = target.eulerAngles.y;
-        }
-
-        if (Keyboard.current != null && Keyboard.current.escapeKey.wasPressedThisFrame)
-            SetCursorLocked(false);
-
-        if (Cursor.lockState != CursorLockMode.Locked
-            && Mouse.current != null
-            && Mouse.current.leftButton.wasPressedThisFrame)
-        {
-            SetCursorLocked(true);
         }
 
         if (lookAction == null)
