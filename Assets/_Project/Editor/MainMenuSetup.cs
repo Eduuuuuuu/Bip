@@ -11,9 +11,17 @@ using UnityEngine.UI;
 public static class MainMenuSetup
 {
     const string MenuItemPath = "Bip_project/Menu/Criar Cena de Menu";
+    const string ApplyBackgroundMenuItemPath = "Bip_project/Menu/Aplicar imagem de menu";
     const string MenuScenePath = "Assets/Scenes/MainMenu.unity";
     const string GameScenePath = "Assets/Scenes/SampleScene.unity";
+    const string MenuBackgroundAssetPath = "Assets/_Project/Art/UI/Bip_imagem_menu.jpeg";
     const string CanvasName = "MainMenuCanvas";
+    const float MenuButtonWidth = 320f;
+    const float MenuButtonHeight = 44f;
+    const float StartButtonY = -206f;
+    const float OptionsButtonY = -254f;
+    const float CreditsButtonY = -300f;
+    const float ExitButtonY = -350f;
 
     [MenuItem(MenuItemPath)]
     static void CriarCenaDeMenu()
@@ -155,6 +163,211 @@ public static class MainMenuSetup
 
         ConfigurarBuildSettings();
         Debug.Log("Cena de menu criada e definida como a primeira cena do Build Settings.", canvasObject);
+    }
+
+    [MenuItem(ApplyBackgroundMenuItemPath)]
+    static void AplicarImagemDeMenu()
+    {
+        if (EditorApplication.isPlaying)
+        {
+            Debug.LogError("Saia do Play Mode antes de alterar o visual do menu.");
+            return;
+        }
+
+        if (AssetDatabase.LoadAssetAtPath<SceneAsset>(MenuScenePath) == null)
+        {
+            Debug.LogError("A cena MainMenu não foi encontrada em " + MenuScenePath + ".");
+            return;
+        }
+
+        if (!EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo())
+            return;
+
+        AssetDatabase.Refresh();
+        TextureImporter importer =
+            AssetImporter.GetAtPath(MenuBackgroundAssetPath) as TextureImporter;
+        if (importer == null)
+        {
+            Debug.LogError("A imagem do menu não foi encontrada em " + MenuBackgroundAssetPath + ".");
+            return;
+        }
+
+        importer.textureType = TextureImporterType.Sprite;
+        importer.spriteImportMode = SpriteImportMode.Single;
+        importer.mipmapEnabled = false;
+        importer.wrapMode = TextureWrapMode.Clamp;
+        importer.SaveAndReimport();
+
+        Sprite backgroundSprite = AssetDatabase.LoadAssetAtPath<Sprite>(MenuBackgroundAssetPath);
+        if (backgroundSprite == null)
+        {
+            Debug.LogError("Não foi possível importar a imagem do menu como Sprite.");
+            return;
+        }
+
+        Scene scene = EditorSceneManager.OpenScene(MenuScenePath, OpenSceneMode.Single);
+        Canvas canvas = EncontrarNaCena<Canvas>(scene, CanvasName);
+        Transform backgroundTransform = canvas != null
+            ? canvas.transform.Find("Background")
+            : null;
+        Transform menuPanel = canvas != null
+            ? canvas.transform.Find("MenuPanel")
+            : null;
+        MainMenuController controller = canvas != null
+            ? canvas.GetComponent<MainMenuController>()
+            : null;
+
+        if (backgroundTransform == null || menuPanel == null || controller == null)
+        {
+            Debug.LogError(
+                "MainMenuCanvas, Background, MenuPanel ou MainMenuController não foi encontrado.",
+                canvas);
+            return;
+        }
+
+        if (controller.startButton == null || controller.optionsButton == null ||
+            controller.creditsButton == null || controller.exitButton == null)
+        {
+            Debug.LogError("Os quatro botões do menu precisam estar ligados ao MainMenuController.", canvas);
+            return;
+        }
+
+        Image backgroundImage = backgroundTransform.GetComponent<Image>();
+        Image panelImage = menuPanel.GetComponent<Image>();
+        if (backgroundImage == null || panelImage == null)
+        {
+            Debug.LogError("Background e MenuPanel precisam ter um componente Image.", canvas);
+            return;
+        }
+
+        int undoGroup = Undo.GetCurrentGroup();
+        Undo.SetCurrentGroupName("Aplicar imagem de fundo ao menu");
+
+        Undo.RecordObject(backgroundImage, "Definir imagem de fundo do menu");
+        backgroundImage.sprite = backgroundSprite;
+        backgroundImage.color = Color.white;
+        backgroundImage.type = Image.Type.Simple;
+        backgroundImage.preserveAspect = false;
+        backgroundImage.raycastTarget = false;
+        EditorUtility.SetDirty(backgroundImage);
+
+        Undo.RecordObject(backgroundTransform, "Enviar fundo para trás do menu");
+        backgroundTransform.SetAsFirstSibling();
+
+        Undo.RecordObject(panelImage, "Ocultar fundo antigo do menu");
+        panelImage.enabled = false;
+        EditorUtility.SetDirty(panelImage);
+
+        RectTransform menuRect = menuPanel as RectTransform;
+        Undo.RecordObject(menuRect, "Ajustar escala dos alvos do menu");
+        menuRect.localScale = Vector3.one;
+
+        TMP_Text[] menuTexts = menuPanel.GetComponentsInChildren<TMP_Text>(true);
+        for (int i = 0; i < menuTexts.Length; i++)
+        {
+            Undo.RecordObject(menuTexts[i], "Ocultar texto duplicado do menu");
+            menuTexts[i].enabled = false;
+            EditorUtility.SetDirty(menuTexts[i]);
+        }
+
+        ConfigurarBotaoSobreImagem(controller.startButton, StartButtonY);
+        ConfigurarBotaoSobreImagem(controller.optionsButton, OptionsButtonY);
+        ConfigurarBotaoSobreImagem(controller.creditsButton, CreditsButtonY);
+        ConfigurarBotaoSobreImagem(controller.exitButton, ExitButtonY);
+
+        EditorSceneManager.MarkSceneDirty(scene);
+        Undo.CollapseUndoOperations(undoGroup);
+
+        if (!EditorSceneManager.SaveScene(scene, MenuScenePath))
+        {
+            Debug.LogError("Não foi possível salvar a imagem na cena MainMenu.");
+            return;
+        }
+
+        Debug.Log("Imagem aplicada ao menu; os botões continuam interativos.", canvas);
+    }
+
+    static void ConfigurarBotaoSobreImagem(Button button, float anchoredY)
+    {
+        Undo.RecordObject(button, "Tornar botão invisível sobre a imagem");
+        button.transition = Selectable.Transition.None;
+
+        RectTransform rect = button.transform as RectTransform;
+        Undo.RecordObject(rect, "Posicionar área clicável do menu");
+        rect.anchorMin = new Vector2(0.5f, 0.5f);
+        rect.anchorMax = new Vector2(0.5f, 0.5f);
+        rect.pivot = new Vector2(0.5f, 0.5f);
+        rect.anchoredPosition = new Vector2(0f, anchoredY);
+        rect.sizeDelta = new Vector2(MenuButtonWidth, MenuButtonHeight);
+        EditorUtility.SetDirty(rect);
+
+        Image buttonImage = button.targetGraphic as Image;
+        if (buttonImage != null)
+        {
+            Undo.RecordObject(buttonImage, "Ocultar imagem do botão antigo");
+            buttonImage.color = new Color(1f, 1f, 1f, 0f);
+            buttonImage.raycastTarget = true;
+            EditorUtility.SetDirty(buttonImage);
+        }
+
+        ConfigurarEfeitoHover(button);
+
+        TMP_Text[] labels = button.GetComponentsInChildren<TMP_Text>(true);
+        for (int i = 0; i < labels.Length; i++)
+        {
+            Undo.RecordObject(labels[i], "Ocultar rótulo duplicado do botão");
+            labels[i].enabled = false;
+            EditorUtility.SetDirty(labels[i]);
+        }
+
+        EditorUtility.SetDirty(button);
+    }
+
+    static void ConfigurarEfeitoHover(Button button)
+    {
+        Transform existingGlow = button.transform.Find("HoverGlow");
+        GameObject glowObject;
+        if (existingGlow == null)
+        {
+            glowObject = new GameObject(
+                "HoverGlow",
+                typeof(RectTransform),
+                typeof(CanvasRenderer),
+                typeof(Image));
+            Undo.RegisterCreatedObjectUndo(glowObject, "Criar brilho do botão");
+            Undo.SetTransformParent(glowObject.transform, button.transform, "Vincular brilho do botão");
+        }
+        else
+        {
+            glowObject = existingGlow.gameObject;
+        }
+
+        Image glowImage = glowObject.GetComponent<Image>();
+        if (glowImage == null)
+            glowImage = Undo.AddComponent<Image>(glowObject);
+
+        Undo.RecordObject(glowImage, "Configurar brilho do botão");
+        glowImage.raycastTarget = false;
+        glowImage.enabled = false;
+        EditorUtility.SetDirty(glowImage);
+
+        RectTransform glowRect = glowObject.transform as RectTransform;
+        Undo.RecordObject(glowRect, "Posicionar brilho do botão");
+        glowRect.anchorMin = new Vector2(0.5f, 0.5f);
+        glowRect.anchorMax = new Vector2(0.5f, 0.5f);
+        glowRect.pivot = new Vector2(0.5f, 0.5f);
+        glowRect.anchoredPosition = Vector2.zero;
+        glowRect.sizeDelta = new Vector2(360f, 52f);
+        glowObject.transform.SetAsFirstSibling();
+        EditorUtility.SetDirty(glowRect);
+
+        MenuButtonHover hover = button.GetComponent<MenuButtonHover>();
+        if (hover == null)
+            hover = Undo.AddComponent<MenuButtonHover>(button.gameObject);
+
+        Undo.RecordObject(hover, "Ligar efeito de hover");
+        hover.glowImage = glowImage;
+        EditorUtility.SetDirty(hover);
     }
 
     static void GarantirCamera(Scene scene)
@@ -355,5 +568,17 @@ public static class MainMenuSetup
             scenes[gameIndex] = new EditorBuildSettingsScene(GameScenePath, true);
 
         EditorBuildSettings.scenes = scenes.ToArray();
+    }
+
+    static T EncontrarNaCena<T>(Scene scene, string objectName) where T : Component
+    {
+        GameObject[] roots = scene.GetRootGameObjects();
+        for (int i = 0; i < roots.Length; i++)
+        {
+            if (roots[i].name == objectName)
+                return roots[i].GetComponent<T>();
+        }
+
+        return null;
     }
 }
